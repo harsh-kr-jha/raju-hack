@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +14,7 @@ import 'package:record/record.dart';
 
 import 'api.dart';
 import 'care.dart';
+import 'goals.dart';
 import 'theme.dart';
 
 class Chat extends StatefulWidget {
@@ -34,24 +37,35 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   final picker = ImagePicker();
   final random = Random.secure();
   List<Json> messages = [];
+  List<Json> replyTargets = [];
   Timer? poll, recordLimit;
+  StreamSubscription<void>? playbackComplete;
+  StreamSubscription<Amplitude>? inputLevel;
   bool loading = false, sending = false, recording = false, mediaBusy = false;
   bool loaded = false;
+  bool generalReply = false;
+  Json preferences = {};
   String? error, clip, selectedDay;
-  Object? selectedOccurrence, speaking;
+  Object? selectedOccurrence, selectedGoalOccurrence, speaking;
+  String? spokenFile;
+  int playbackGeneration = 0;
+  double? microphonePeak;
   DateTime? lastRoutineRefresh;
   int proposedRoutines = 0;
   Json? pending;
 
   bool get hi => widget.member['language'] == 'hi';
+  String? get familyPhone => widget.member['owner'] as String?;
   String tr(String english, String hindi) => hi ? hindi : english;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    playbackComplete = player.onPlayerComplete.listen((_) => finishReadAloud());
     refresh();
     refreshRoutines();
+    loadPreferences();
     poll = Timer.periodic(const Duration(seconds: 8), (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         refresh();
@@ -68,6 +82,10 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     poll?.cancel();
     recordLimit?.cancel();
+    inputLevel?.cancel();
+    playbackComplete?.cancel();
+    playbackGeneration++;
+    deleteSpokenFile();
     recorder.dispose();
     player.dispose();
     speech.stop();
@@ -91,17 +109,70 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     try {
       final data = await widget.api.call('/chat');
       final fresh = (data['messages'] as List).cast<Json>();
+      final targets = ((data['reply_targets'] as List?) ?? []).cast<Json>();
       if (!mounted) return;
       final nearEnd = !scroll.hasClients || scroll.position.extentAfter < 144;
       final changed = messages.isEmpty || fresh.isEmpty || fresh.last['id'] != messages.last['id'];
-      setState(() { messages = fresh; loaded = true; });
+      final previousId = messages.lastOrNull?['id'] as int?;
+      final readLatest = loaded && changed && previousId != null && preferences['read_aloud'] == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          ModalRoute.of(context)?.isCurrent == true && clip == null && !recording;
+      if (!loaded || changed || !sameRows(targets, replyTargets) || !sameRows(fresh, messages)) {
+        setState(() { messages = fresh; replyTargets = targets; loaded = true; });
+      }
       if (changed && nearEnd) scrollToEnd();
+      if (readLatest) {
+        final question = fresh.reversed.where((item) =>
+            (item['id'] as int) > previousId && item['sender'] == 'raju' &&
+            item['prompt_target'] == true).firstOrNull;
+        if (question != null) unawaited(speak(question));
+      }
     } catch (e) {
       if (mounted && !loaded) setState(() => error = errorText(e));
     } finally {
       loading = false;
     }
   }
+
+  bool sameRows(List<Json> first, List<Json> second) =>
+      first.length == second.length &&
+      Iterable<int>.generate(first.length).every((index) => mapEquals(first[index], second[index]));
+
+  Json? get currentTarget {
+    if (generalReply) return null;
+    if (selectedOccurrence != null || selectedDay != null || selectedGoalOccurrence != null) {
+      for (final item in replyTargets) {
+        if (selectedGoalOccurrence != null && item['goal_occurrence_id'] == selectedGoalOccurrence ||
+            selectedOccurrence != null && item['occurrence_id'] == selectedOccurrence ||
+            selectedDay != null && item['day'] == selectedDay) return item;
+      }
+      return {
+        'occurrence_id': selectedOccurrence,
+        'goal_occurrence_id': selectedGoalOccurrence,
+        'day': selectedDay,
+        'label': tr('Care check-in', 'देखभाल का सवाल'),
+      };
+    }
+    return null;
+  }
+
+  String targetLabel(Json target) {
+    if (target['general'] == true) return tr('Just tell Raju', 'राजू को कुछ बताएं');
+    if (target['day'] != null) return tr('Lunch', 'दोपहर का खाना');
+    final due = indiaTime(target['due']);
+    final label = target['label'] as String? ?? tr('Care check-in', 'देखभाल का सवाल');
+    return due != null ? '$label · $due' : label;
+  }
+
+  Future<Json?> chooseReplyTarget() => showModalBottomSheet<Json>(
+    context: context,
+    builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
+      ListTile(title: Text(tr('Which question are you answering?', 'किस सवाल का जवाब दे रहे हैं?'))),
+      for (final target in [...replyTargets, const <String, dynamic>{'general': true}])
+        ListTile(title: Text(targetLabel(target)), trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.pop(context, target)),
+    ])),
+  );
 
   void scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -112,9 +183,12 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   Future<void> refreshRoutines() async {
     lastRoutineRefresh = DateTime.now();
     try {
-      final data = await widget.api.call('/me/routines');
+      final data = await Future.wait([
+        widget.api.call('/me/routines'), widget.api.call('/me/goals'),
+      ]);
       if (!mounted) return;
-      final count = (data['routines'] as List).where((item) => item['state'] == 'proposed').length;
+      final count = [...data.first['routines'] as List, ...data.last['goals'] as List]
+          .where((item) => item['state'] == 'proposed').length;
       if (count != proposedRoutines) setState(() => proposedRoutines = count);
     } catch (_) {
       // The routine screen can surface its own loading error.
@@ -128,17 +202,68 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     if (mounted) await refreshRoutines();
   }
 
-  Future<void> send(String body, {String kind = 'text', XFile? file}) async {
+  Future<void> openGoals() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ParentGoals(
+      api: widget.api, hindi: hi, onNotifications: widget.onNotifications,
+      onCareRoutines: openRoutines,
+      onCallFamily: familyPhone == null ? null : callFamily,
+    )));
+    if (mounted) await refreshRoutines();
+  }
+
+  Future<void> callFamily() async {
+    final phone = familyPhone;
+    if (phone == null) return;
+    try {
+      await const MethodChannel('raju/android').invokeMethod<void>('dial', {'phone': phone});
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr('Could not open the phone app.', 'फ़ोन ऐप नहीं खुल पाया।')),
+      ));
+    }
+  }
+
+  Future<void> loadPreferences() async {
+    try {
+      final data = await widget.api.call('/me/preferences');
+      if (mounted) setState(() => preferences = data['preferences'] as Json);
+    } catch (_) {
+      // Preferences can still be retried in settings.
+    }
+  }
+
+  Future<void> openPreferences() async {
+    final updated = await Navigator.of(context).push<Json>(MaterialPageRoute(
+      builder: (_) => ParentPreferences(api: widget.api, hindi: hi),
+    ));
+    if (mounted && updated != null) setState(() => preferences = updated);
+  }
+
+  void setTarget(Json? target) {
+    setState(() {
+      selectedDay = target?['day'] as String?;
+      selectedOccurrence = target?['occurrence_id'];
+      selectedGoalOccurrence = target?['goal_occurrence_id'];
+      generalReply = target?['general'] == true;
+    });
+  }
+
+  Future<void> send(String body, {String kind = 'text', XFile? file, Json? replyTo}) async {
     if (pending != null || sending || recording || (kind == 'text' && body.trim().isEmpty)) return;
     sending = true;
     try {
+      final target = replyTo ?? currentTarget;
+      final stop = kind == 'text' && {'stop', 'बंद', 'बंद करो'}.contains(body.trim().toLowerCase());
+      final general = generalReply || target?['general'] == true || target == null;
       final encoded = file == null ? null : await encode(file);
       if (!mounted) return;
       final id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
       setState(() {
         pending = {'client_id': id, 'body': body.trim(), 'kind': kind,
-          if (selectedDay != null) 'day': selectedDay,
-          if (selectedOccurrence != null) 'occurrence_id': selectedOccurrence,
+          if (!stop && target?['day'] != null) 'day': target!['day'],
+          if (!stop && target?['occurrence_id'] != null) 'occurrence_id': target!['occurrence_id'],
+          if (!stop && target?['goal_occurrence_id'] != null) 'goal_occurrence_id': target!['goal_occurrence_id'],
+          if (!stop && general) 'general': true,
           if (encoded != null) 'media': encoded};
       });
       if (kind == 'text' && text.text.trim() == body.trim()) text.clear();
@@ -164,7 +289,13 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       if (!mounted) return;
       if (outgoing['kind'] == 'voice') await discardClip();
       if (!mounted) return;
-      setState(() { pending = null; selectedDay = null; selectedOccurrence = null; });
+      setState(() {
+        pending = null;
+        selectedDay = null;
+        selectedOccurrence = null;
+        selectedGoalOccurrence = null;
+        generalReply = false;
+      });
       await refresh();
       scrollToEnd();
     } catch (e) {
@@ -194,8 +325,20 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       if (recording) {
         recordLimit?.cancel();
         final path = await recorder.stop();
-        if (mounted) setState(() { recording = false; clip = path; });
+        await inputLevel?.cancel();
+        inputLevel = null;
+        if (mounted) setState(() {
+          recording = false;
+          clip = path;
+          if (microphonePeak != null && microphonePeak! < -65) {
+            error = tr(
+              'This recording sounds very quiet. Check the microphone and try again if needed.',
+              'आवाज़ बहुत धीमी है। माइक्रोफ़ोन जाँचें और ज़रूरत हो तो फिर बोलें।',
+            );
+          }
+        });
       } else {
+        await stopReadAloud();
         if (!await recorder.hasPermission()) {
           throw Exception(tr('Allow microphone access to record.', 'रिकॉर्ड करने के लिए माइक्रोफ़ोन की अनुमति दें।'));
         }
@@ -203,10 +346,15 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         await recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 32000,
           sampleRate: 16000, numChannels: 1), path: '${temp.path}/raju-${DateTime.now().microsecondsSinceEpoch}.m4a');
         if (!mounted) return;
-        setState(() => recording = true);
+        setState(() { recording = true; microphonePeak = null; error = null; });
+        inputLevel = recorder.onAmplitudeChanged(const Duration(milliseconds: 300)).listen((level) {
+          if (microphonePeak == null || level.current > microphonePeak!) microphonePeak = level.current;
+        }, onError: (_) {});
         recordLimit = Timer(const Duration(seconds: 25), toggleRecord);
       }
     } catch (e) {
+      await inputLevel?.cancel();
+      inputLevel = null;
       if (mounted) setState(() { error = errorText(e); recording = false; });
     } finally {
       mediaBusy = false;
@@ -225,29 +373,113 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> deleteSpokenFile() async {
+    final path = spokenFile;
+    spokenFile = null;
+    if (path != null) {
+      try {
+        await File(path).delete();
+      } on FileSystemException {
+        // The cache may already have been cleared.
+      }
+    }
+  }
+
+  void finishReadAloud() {
+    if (spokenFile == null) return;
+    unawaited(deleteSpokenFile());
+    if (mounted) setState(() => speaking = null);
+  }
+
+  Future<void> stopReadAloud() async {
+    playbackGeneration++;
+    if (mounted && speaking != null) setState(() => speaking = null);
+    try {
+      await player.stop();
+      await speech.stop();
+    } finally {
+      await deleteSpokenFile();
+    }
+  }
+
   Future<void> speak(Json item) async {
     if (speaking != null || recording) return;
+    final generation = ++playbackGeneration;
     setState(() => speaking = item['id']);
+    bool filePlaying = false;
     try {
       await player.stop();
       await speech.stop();
       try {
         final audio = await widget.api.audio(item['id'] as Object);
-        if (!mounted) return;
+        if (!mounted || generation != playbackGeneration) return;
         if (audio != null && audio.bytes.isNotEmpty) {
-          await player.play(BytesSource(audio.bytes, mimeType: audio.mimeType));
+          final cache = await getTemporaryDirectory();
+          final extension = audio.mimeType == 'audio/mpeg' ? 'mp3' : 'wav';
+          final file = File('${cache.path}/raju-read-${DateTime.now().microsecondsSinceEpoch}.$extension');
+          await file.writeAsBytes(audio.bytes);
+          if (!mounted || generation != playbackGeneration) {
+            await file.delete();
+            return;
+          }
+          spokenFile = file.path;
+          await player.play(DeviceFileSource(file.path, mimeType: audio.mimeType), volume: 1);
+          filePlaying = true;
           return;
         }
       } catch (_) {
-        // Android playback is available when Sarvam is disabled or unavailable.
+        if (generation == playbackGeneration) await deleteSpokenFile();
       }
-      if (!mounted) return;
-      await speech.setLanguage(hi ? 'hi-IN' : 'en-IN');
-      await speech.speak(item['body'] as String);
+      if (!mounted || generation != playbackGeneration) return;
+      final language = hi ? 'hi-IN' : 'en-IN';
+      if (await speech.isLanguageAvailable(language) != true) throw StateError('Voice unavailable');
+      await speech.awaitSpeakCompletion(true);
+      await speech.setLanguage(language);
+      if (!mounted || generation != playbackGeneration) return;
+      if (await speech.speak(item['body'] as String) != 1) throw StateError('Playback failed');
     } catch (_) {
-      if (mounted) setState(() => error = tr('Spoken playback is unavailable.', 'ऑडियो उपलब्ध नहीं है।'));
+      if (mounted && generation == playbackGeneration) {
+        setState(() => error = tr('Couldn’t play this message. Check media volume and try again.',
+          'संदेश नहीं बज पाया। आवाज़ की सेटिंग जाँचकर फिर कोशिश करें।'));
+      }
     } finally {
-      if (mounted) setState(() => speaking = null);
+      if (mounted && generation == playbackGeneration && !filePlaying) setState(() => speaking = null);
+    }
+  }
+
+  Future<void> openMemory() async {
+    try {
+      final data = await widget.api.call('/me/memory');
+      if (!mounted) return;
+      final action = await showDialog<Json>(context: context, builder: (context) => AlertDialog(
+        title: Text(tr('What Raju remembers', 'राजू को क्या याद है')),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(tr('Allow Raju to use relevant past chats with Sarvam and remember your preferences.',
+            'राजू को पुरानी बातचीत के ज़रूरी हिस्से Sarvam के साथ इस्तेमाल करने और आपकी पसंद याद रखने दें।')),
+          SwitchListTile(
+            title: Text(tr('Use past chats', 'पुरानी बातचीत इस्तेमाल करें')),
+            value: data['enabled'] == true,
+            onChanged: (enabled) => Navigator.pop(context, <String, dynamic>{'enabled': enabled}),
+          ),
+          for (final item in data['items'] as List)
+            ListTile(title: Text(item['evidence'] as String), trailing: TextButton(
+              onPressed: () => Navigator.pop(context, <String, dynamic>{'forget': item['id']}),
+              child: Text(tr('Forget', 'भूलें')),
+            )),
+          if (data['enabled'] == true)
+            Text(tr('To correct a detail, tell Raju in chat.', 'कोई बात सुधारने के लिए राजू को चैट में बताएं।')),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Done', 'हो गया')))],
+      ));
+      if (!mounted || action == null) return;
+      if (action.containsKey('forget')) {
+        await widget.api.call('/me/memory/${action['forget']}', method: 'DELETE');
+      } else {
+        await widget.api.call('/me/memory', method: 'PUT', data: action);
+      }
+      if (mounted) await openMemory();
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
     }
   }
 
@@ -262,6 +494,10 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
             onChanged: (v) => update(() => reminders = v)),
           SwitchListTile(title: Text(tr('Share summaries', 'सार साझा करें')), value: sharing,
             onChanged: (v) => update(() => sharing = v)),
+          TextButton(onPressed: () => Navigator.pop(context, 'preferences'),
+            child: Text(tr('Check-in preferences', 'रिमाइंडर की पसंद'))),
+          TextButton(onPressed: () => Navigator.pop(context, 'memory'),
+            child: Text(tr('Memory', 'यादें'))),
           TextButton(onPressed: () => Navigator.pop(context, 'signout'), child: Text(tr('Sign out', 'साइन आउट'))),
           TextButton(onPressed: () => Navigator.pop(context, 'leave'), child: Text(tr('Leave Home', 'होम छोड़ें'))),
         ]),
@@ -270,6 +506,14 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       ),
     ));
     if (!mounted || action == null) return;
+    if (action == 'memory') {
+      await openMemory();
+      return;
+    }
+    if (action == 'preferences') {
+      await openPreferences();
+      return;
+    }
     if (action == 'leave') {
       final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
         title: Text(tr('Leave Home and delete your chat?', 'होम छोड़ें और चैट हटाएँ?')),
@@ -297,8 +541,10 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   Widget bubble(Json item) {
     final mine = item['sender'] == 'you';
     final occurrence = item['occurrence_id'];
+    final goalOccurrence = item['goal_occurrence_id'];
     final day = item['day'] as String?;
-    final addressable = occurrence != null ? item['prompt_target'] != false : day != null;
+    final addressable = occurrence != null || goalOccurrence != null
+        ? item['prompt_target'] != false : day != null;
     final body = item['body'] as String;
     final label = switch (item['kind']) {
       'photo' => tr('Photo', 'फोटो'),
@@ -323,23 +569,31 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text(label, style: const TextStyle(fontSize: 18, height: 1.35)),
+          Text(label, style: TextStyle(fontSize: preferences['large_text'] == true ? 22 : 18, height: 1.35)),
+          if (mine && item['kind'] == 'voice') ...[
+            if (body.isNotEmpty) Text(body),
+            if (item['processing'] == 'agent_pending' || item['processing'] == 'pending')
+              Text(tr('Listening to your voice note…', 'आपकी आवाज़ सुन रहा हूँ…')),
+            if (item['processing'] == 'failed')
+              Text(tr('Couldn’t understand this recording', 'यह रिकॉर्डिंग समझ नहीं आई')),
+          ],
           Text('${stamp.first} · ${stamp.last.substring(0, 5)}', style: Theme.of(context).textTheme.labelSmall),
           if (!mine)
             Wrap(children: [
               IconButton(
-                tooltip: tr('Read aloud', 'सुनें'),
-                onPressed: speaking != null || recording ? null : () => speak(item),
+                tooltip: speaking == item['id'] ? tr('Stop playback', 'आवाज़ रोकें') : tr('Read aloud', 'सुनें'),
+                onPressed: recording ? null : speaking == item['id'] ? stopReadAloud : speaking != null ? null : () => speak(item),
                 icon: speaking == item['id']
-                  ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  ? const Icon(Icons.stop_circle_outlined)
                   : const Icon(Icons.volume_up_outlined),
               ),
               if (addressable)
                 TextButton.icon(
                   onPressed: pending != null || sending || recording || clip != null ? null : () {
-                    setState(() {
-                      selectedOccurrence = occurrence;
-                      selectedDay = occurrence == null ? day : null;
+                    setTarget({
+                      'occurrence_id': occurrence,
+                      'goal_occurrence_id': goalOccurrence,
+                      'day': occurrence == null && goalOccurrence == null ? day : null,
                     });
                     scrollToEnd();
                   },
@@ -354,14 +608,25 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final canSend = pending == null && !sending && !recording && clip == null;
+    final target = currentTarget;
+    final latest = messages.isEmpty ? null : messages.last;
+    final suggested = replyTargets.length == 1 ? replyTargets.single : null;
+    final latestIsCheckIn = latest?['sender'] == 'raju' && latest?['prompt_target'] == true &&
+        suggested != null && ['day', 'occurrence_id', 'goal_occurrence_id'].any(
+          (key) => suggested[key] != null && suggested[key] == latest?[key],
+        );
+    final quickTarget = target ?? (!generalReply && latestIsCheckIn ? suggested : null);
     return Scaffold(
       appBar: AppBar(title: Row(mainAxisSize: MainAxisSize.min, children: [
         const RajuMark(size: 34),
         const SizedBox(width: 10),
         Text(tr('Raju', 'राजू')),
       ]), actions: [
-        IconButton(onPressed: openRoutines,
-          icon: const Icon(Icons.event_note_outlined), tooltip: tr('Care routines', 'देखभाल की दिनचर्या')),
+        if (familyPhone != null)
+          IconButton(onPressed: callFamily,
+            icon: const Icon(Icons.phone_outlined), tooltip: tr('Call my family', 'परिवार को फ़ोन करें')),
+        IconButton(onPressed: openGoals,
+          icon: const Icon(Icons.event_note_outlined), tooltip: tr('Care goals', 'देखभाल के लक्ष्य')),
         IconButton(onPressed: settings, icon: const Icon(Icons.settings_outlined), tooltip: tr('Settings', 'सेटिंग्स')),
       ]),
       body: SafeArea(child: Column(children: [
@@ -370,9 +635,9 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
             child: Card(color: Theme.of(context).colorScheme.secondaryContainer, child: ListTile(
               leading: const Icon(Icons.event_available_outlined),
-              title: Text(tr('Review your care routines', 'अपनी नई दिनचर्या देखें')),
+              title: Text(tr('Review your care plan', 'अपनी नई देखभाल योजना देखें')),
               trailing: const Icon(Icons.chevron_right),
-              onTap: openRoutines,
+              onTap: openGoals,
             )),
           ),
         if (!loaded && error == null) const LinearProgressIndicator(),
@@ -382,17 +647,28 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         )),
         if (error != null) ListTile(dense: true, title: Text(error!),
           trailing: IconButton(onPressed: () => setState(() => error = null), icon: const Icon(Icons.close))),
-        if (selectedDay != null || selectedOccurrence != null)
+        if (target == null && !generalReply && replyTargets.isNotEmpty)
+          TextButton.icon(
+            icon: const Icon(Icons.forum_outlined),
+            label: Text(tr('Open check-ins', 'बाकी सवाल')),
+            onPressed: canSend ? () async {
+              final choice = await chooseReplyTarget();
+              if (!mounted || choice == null) return;
+              setTarget(choice);
+            } : null,
+          ),
+        if (target != null || generalReply)
           ListTile(
             dense: true,
             leading: const Icon(Icons.reply_outlined),
-            title: Text(selectedOccurrence != null
-              ? tr('Replying to a care check-in', 'देखभाल के सवाल का जवाब')
-              : tr('Replying to lunch on $selectedDay', '$selectedDay के भोजन का जवाब')),
+            title: Text(targetLabel(target ?? const {'general': true})),
             trailing: IconButton(
-              tooltip: tr('Clear reply target', 'जवाब हटाएँ'),
-              onPressed: () => setState(() { selectedDay = null; selectedOccurrence = null; }),
-              icon: const Icon(Icons.close),
+              tooltip: tr('Change reply target', 'जवाब का सवाल बदलें'),
+              onPressed: pending != null || sending || recording ? null : () async {
+                final choice = await chooseReplyTarget();
+                if (mounted && choice != null) setTarget(choice);
+              },
+              icon: const Icon(Icons.swap_horiz),
             ),
           ),
         if (pending != null)
@@ -416,28 +692,30 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
               await discardClip();
               if (mounted) setState(() {});
             }, icon: const Icon(Icons.delete_outline)),
-            IconButton(tooltip: tr('Send', 'भेजें'), onPressed: sending ? null : () => send('', kind: 'voice', file: XFile(clip!)),
-              icon: const Icon(Icons.send)),
+            FilledButton.icon(onPressed: sending ? null : () => send('', kind: 'voice', file: XFile(clip!)),
+              icon: const Icon(Icons.send), label: Text(tr('Send', 'भेजें'))),
           ]))
         else if (recording)
           ListTile(title: Text(tr('Recording…', 'रिकॉर्ड हो रहा है…')),
             trailing: IconButton(tooltip: tr('Stop recording', 'रिकॉर्डिंग रोकें'), onPressed: toggleRecord,
               icon: const Icon(Icons.stop_circle_outlined)))
         else ...[
-          if (selectedOccurrence != null)
+          if (quickTarget?['occurrence_id'] != null ||
+              quickTarget?['goal_occurrence_id'] != null &&
+                  (quickTarget?['kind'] == 'medicine' || quickTarget?['kind'] == 'supplement'))
             Wrap(spacing: 8, children: [
               ActionChip(label: Text(tr('Done', 'कर लिया')),
-                onPressed: canSend ? () => send(tr('Done', 'कर लिया')) : null),
+                onPressed: canSend ? () => send(tr('Done', 'कर लिया'), replyTo: quickTarget) : null),
               ActionChip(label: Text(tr('Not yet', 'अभी नहीं')),
-                onPressed: canSend ? () => send(tr('Not yet', 'अभी नहीं')) : null),
+                onPressed: canSend ? () => send(tr('Not yet', 'अभी नहीं'), replyTo: quickTarget) : null),
               ActionChip(label: Text(tr('Skipped', 'नहीं किया')),
-                onPressed: canSend ? () => send(tr('Skipped', 'नहीं किया')) : null),
+                onPressed: canSend ? () => send(tr('Skipped', 'नहीं किया'), replyTo: quickTarget) : null),
             ])
-          else if (selectedDay != null || messages.any((item) => item['day'] != null && item['occurrence_id'] == null))
+          else if (quickTarget?['day'] != null)
             Wrap(spacing: 8, children: [
-              ActionChip(label: Text(tr('Not yet', 'अभी नहीं')), onPressed: canSend ? () => send(tr('Not yet', 'अभी नहीं')) : null),
+              ActionChip(label: Text(tr('Not yet', 'अभी नहीं')), onPressed: canSend ? () => send(tr('Not yet', 'अभी नहीं'), replyTo: quickTarget) : null),
               ActionChip(label: Text(tr('Skipped lunch', 'खाना नहीं खाया')),
-                onPressed: canSend ? () => send(tr('Skipped lunch', 'खाना नहीं खाया')) : null),
+                onPressed: canSend ? () => send(tr('Skipped lunch', 'खाना नहीं खाया'), replyTo: quickTarget) : null),
             ]),
           Material(
             color: Colors.white,
@@ -450,12 +728,25 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
                 PopupMenuItem(value: ImageSource.gallery, child: Text(tr('Gallery', 'गैलरी'))),
               ]),
             Expanded(child: TextField(controller: text, minLines: 1, maxLines: 3, maxLength: 2000,
-              style: const TextStyle(fontSize: 17), decoration: InputDecoration(
-                hintText: tr('Message', 'संदेश'), counterText: '', isDense: true))),
-            IconButton(tooltip: tr('Record a voice note', 'आवाज़ रिकॉर्ड करें'), onPressed: canSend ? toggleRecord : null,
-              icon: const Icon(Icons.mic_none)),
-            IconButton.filled(tooltip: tr('Send', 'भेजें'), onPressed: canSend ? () => send(text.text) : null,
-              icon: const Icon(Icons.send)),
+              textInputAction: TextInputAction.send,
+              onSubmitted: canSend ? (value) => send(value) : null,
+              style: TextStyle(fontSize: preferences['large_text'] == true ? 21 : 17), decoration: InputDecoration(
+                hintText: tr('Type a reply', 'जवाब लिखें'), counterText: '', isDense: true))),
+            const SizedBox(width: 6),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: text,
+              builder: (context, value, child) => value.text.trim().isEmpty
+                ? FilledButton.icon(
+                    onPressed: canSend ? toggleRecord : null,
+                    icon: const Icon(Icons.mic_none),
+                    label: Text(tr('Speak', 'बोलें')),
+                  )
+                : IconButton.filled(
+                    tooltip: tr('Send', 'भेजें'),
+                    onPressed: canSend ? () => send(value.text) : null,
+                    icon: const Icon(Icons.send),
+                  ),
+            ),
             ])),
           ),
         ],

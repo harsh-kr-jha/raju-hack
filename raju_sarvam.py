@@ -12,34 +12,37 @@ import httpx
 
 API_ROOT = "https://api.sarvam.ai"
 CHAT_MODEL = "sarvam-105b-conversations"
-DRAFT_ROUTINE_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "draft_routine",
-        "description": "Extract a reminder action explicitly requested in the caretaker's note.",
-        "parameters": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "description": "A short, exact quote of the requested action from the note.",
+
+
+def _routine_tool(name, description):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "action": {"type": "string", "description": "Exact short quote of the action from the note."},
+                    "times": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Only explicit clock times from the note in HH:MM format.",
+                    },
                 },
-                "times": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Only explicit clock times from the note, in 24-hour HH:MM format.",
-                },
-                "suggest_follow_up": {
-                    "type": "boolean",
-                    "description": "True if a follow-up was requested or shared outcomes "
-                                   "show that a second question could help. This is a draft for review.",
-                },
+                "required": ["action", "times"],
             },
-            "required": ["action", "times", "suggest_follow_up"],
         },
-    },
-}
+    }
+
+
+ROUTINE_TOOLS = [
+    _routine_tool("schedule_reminder", "The caretaker only wants the parent reminded."),
+    _routine_tool("schedule_check_in", "The caretaker wants Raju to ask for confirmation or to check whether the action happened."),
+    _routine_tool("schedule_check_in_with_follow_up",
+                  "The caretaker wants confirmation, and requested checking again or shared outcomes suggest a follow-up."),
+]
 ASK_FOR_ACTION_TOOL = {
     "type": "function",
     "function": {
@@ -49,6 +52,8 @@ ASK_FOR_ACTION_TOOL = {
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 }
+DRAFT_TOOLS = [*ROUTINE_TOOLS, ASK_FOR_ACTION_TOOL]
+DRAFT_TOOL_NAMES = {tool["function"]["name"] for tool in DRAFT_TOOLS}
 ROUTINE_STATUSES = {"completed", "not_yet", "declined", "unclear"}
 LUNCH_STATUSES = {"ate", "skipped", "not_yet", "unclear"}
 
@@ -84,12 +89,16 @@ def _request(path, *, timeout=25, **payload):
 
 
 def _chat(system, data, *, max_tokens, **options):
+    return chat_messages([
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+    ], max_tokens=max_tokens, **options)
+
+
+def chat_messages(messages, *, max_tokens, **options):
     response = _request("/v2/chat/completions", json={
         "model": CHAT_MODEL,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-        ],
+        "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0,
         **options,
@@ -138,11 +147,12 @@ def draft_routine(title: str, note: str, language: str, history: Iterable[str] =
         "verbatim substring of the note, and recent shared outcomes are context only. "
         "Do not recommend, alter, or invent any care action, treatment, dose, or frequency. "
         "Do not propose a clock time for a daypart. Only copy explicit clock times attached to the action. "
-        "Follow-up means asking if the same action was done, never instructing the person to do it again. "
+        "Choose a reminder alone unless the caretaker asks to check or confirm. "
+        "For an approved follow-up, ask if the same action was done. Never instruct the person to repeat it. "
         "If the note does not clearly name the action, call ask_for_action.",
         {"title": title, "note": note, "recent_shared_outcomes": [str(value)[:160] for value in list(history)[-6:]]},
         max_tokens=320,
-        tools=[DRAFT_ROUTINE_TOOL, ASK_FOR_ACTION_TOOL],
+        tools=DRAFT_TOOLS,
         tool_choice="required",
         parallel_tool_calls=False,
     )
@@ -155,7 +165,7 @@ def draft_routine(title: str, note: str, language: str, history: Iterable[str] =
         arguments = json.loads(function["arguments"])
     except (IndexError, KeyError, TypeError, ValueError):
         raise SarvamError("Sarvam returned an invalid routine draft.") from None
-    if not isinstance(arguments, dict) or name not in ("draft_routine", "ask_for_action"):
+    if not isinstance(arguments, dict) or not isinstance(name, str) or name not in DRAFT_TOOL_NAMES:
         raise SarvamError("Sarvam returned an invalid routine draft.")
 
     action = arguments.get("action")
@@ -177,12 +187,13 @@ def draft_routine(title: str, note: str, language: str, history: Iterable[str] =
         times = sorted({
             value for value in proposed_times if isinstance(value, str) and value in explicit_times
         })
+    question = "क्या यह हो गया?" if hindi else "Were you able to do this?"
     return {
         "label": title,
         "prompt": prompt,
-        "question": "क्या यह हो गया?" if hindi else "Were you able to do this?",
+        "question": "" if name == "schedule_reminder" else question,
         "times": times[:3],
-        "follow_up_minutes": 60 if arguments.get("suggest_follow_up") is True else None,
+        "follow_up_minutes": 60 if name == "schedule_check_in_with_follow_up" else None,
         "share_summary": False,
     }
 

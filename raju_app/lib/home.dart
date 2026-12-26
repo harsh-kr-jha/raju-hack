@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api.dart';
 import 'care.dart';
+import 'goals.dart';
 import 'theme.dart';
 
 class CareHome extends StatefulWidget {
@@ -105,6 +106,15 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     if (mounted) await refresh();
   }
 
+  Future<void> openGoals(Json entry) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => GoalSetup(
+        api: widget.api, parent: entry, onCarePlan: () => openCare(entry),
+      ),
+    ));
+    if (mounted) await refresh();
+  }
+
   Future<void> cancelInvite(Json entry) async {
     final cancel = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Cancel invitation?'),
@@ -146,6 +156,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final today = dashboard?['today'] as List? ?? [];
     final digest = dashboard?['digest'] as List? ?? [];
     final care = dashboard?['care_today'] as List? ?? [];
+    final goals = dashboard?['goals_today'] as List? ?? [];
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Row(mainAxisSize: MainAxisSize.min, children: [
@@ -187,17 +198,19 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                 ),
                 title: Text(entry['name'] as String),
                 subtitle: Text("${entry['state'] == 'invited' ? 'Invited' : 'Joined'} · ${entry['paused'] == 1 ? 'Paused' : "Lunch at ${entry['lunch']} IST"}"),
-                onTap: busy ? null : () => openCare(entry),
+                onTap: busy ? null : () => openGoals(entry),
                 trailing: PopupMenuButton<String>(
                   tooltip: 'Parent options', enabled: !busy,
                   onSelected: (option) {
                     switch (option) {
+                      case 'goals': openGoals(entry);
                       case 'care': openCare(entry);
                       case 'schedule': edit('Schedule', entry);
                       case 'cancel': cancelInvite(entry);
                     }
                   },
                   itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'goals', child: Text('Care goals')),
                     const PopupMenuItem(value: 'care', child: Text('Care plan')),
                     const PopupMenuItem(value: 'schedule', child: Text('Lunch schedule')),
                     if (entry['state'] == 'invited')
@@ -210,6 +223,12 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             OutlinedButton.icon(onPressed: busy ? null : () => run(shareApp),
               icon: const Icon(Icons.share_outlined), label: const Text('Share Raju')),
+            if (goals.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text('Shared goal updates', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 8),
+              for (final goal in goals.cast<Json>()) GoalSummary(goal: goal),
+            ],
             if (care.isNotEmpty || today.isNotEmpty || digest.isNotEmpty) ...[
               const SizedBox(height: 20),
               Text('Shared updates', style: theme.textTheme.titleLarge),

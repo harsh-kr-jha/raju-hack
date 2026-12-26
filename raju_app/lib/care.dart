@@ -273,7 +273,7 @@ class _RoutineFormState extends State<_RoutineForm> {
   final form = GlobalKey<FormState>();
   late final TextEditingController label, prompt, question, followUp;
   late final List<String> times;
-  late bool sharing, followUpEnabled;
+  late bool sharing, followUpEnabled, askConfirmation;
   bool missingTime = false;
 
   @override
@@ -283,6 +283,7 @@ class _RoutineFormState extends State<_RoutineForm> {
     label = TextEditingController(text: routine['label'] as String?);
     prompt = TextEditingController(text: routine['prompt'] as String?);
     question = TextEditingController(text: routine['question'] as String?);
+    askConfirmation = question.text.isNotEmpty || (routine['prompt'] as String?)?.isEmpty == true;
     times = ((routine['times'] as List?) ?? []).cast<String>().toList();
     followUpEnabled = routine['follow_up_minutes'] != null;
     followUp = TextEditingController(text: routine['follow_up_minutes']?.toString() ?? '');
@@ -322,11 +323,24 @@ class _RoutineFormState extends State<_RoutineForm> {
   @override
   Widget build(BuildContext context) {
     final reason = widget.routine['setup_question'] as String?;
+    final tools = (widget.routine['tools'] as List?)?.whereType<String>() ?? const <String>[];
     return Scaffold(
       appBar: AppBar(title: const Text('Review routine')),
       body: SafeArea(child: Form(key: form, child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          if (widget.routine['state'] == 'draft' && tools.isNotEmpty) ...[
+            Text('Raju’s suggestion', style: Theme.of(context).textTheme.titleMedium),
+            Wrap(spacing: 8, children: [
+              for (final tool in tools)
+                Chip(label: Text(switch (tool) {
+                  'check_in' => 'Confirm completion',
+                  'follow_up' => 'Follow up once',
+                  _ => 'Scheduled reminder',
+                })),
+            ]),
+            const SizedBox(height: 8),
+          ],
           if (reason != null && reason.isNotEmpty) ...[
             Text(reason),
             const SizedBox(height: 16),
@@ -335,7 +349,14 @@ class _RoutineFormState extends State<_RoutineForm> {
           const SizedBox(height: 8),
           field(prompt, 'Reminder', 240),
           const SizedBox(height: 8),
-          field(question, 'Question to confirm', 240),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Ask for confirmation'),
+            subtitle: const Text('Let the parent reply to the reminder.'),
+            value: askConfirmation,
+            onChanged: (value) => setState(() => askConfirmation = value),
+          ),
+          if (askConfirmation) field(question, 'Question to confirm', 240),
           const SizedBox(height: 12),
           Text('Daily times · IST', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
@@ -347,14 +368,14 @@ class _RoutineFormState extends State<_RoutineForm> {
           ]),
           if (missingTime)
             Text('Choose at least one time.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          SwitchListTile(
+          if (askConfirmation) SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Follow up once'),
             subtitle: const Text('After no reply or a “not yet” reply'),
             value: followUpEnabled,
             onChanged: (value) => setState(() => followUpEnabled = value),
           ),
-          if (followUpEnabled) TextFormField(
+          if (askConfirmation && followUpEnabled) TextFormField(
             controller: followUp,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'Wait time in minutes'),
@@ -363,7 +384,7 @@ class _RoutineFormState extends State<_RoutineForm> {
               return minutes == null || minutes < 5 || minutes > 120 ? 'Enter 5 to 120 minutes' : null;
             },
           ),
-          SwitchListTile(
+          if (askConfirmation) SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Ask to share check-in results'),
             subtitle: const Text('Each parent can choose what to share.'),
@@ -377,9 +398,9 @@ class _RoutineFormState extends State<_RoutineForm> {
               if (!valid || missingTime) return;
               Navigator.pop(context, {
                 'label': label.text.trim(), 'prompt': prompt.text.trim(),
-                'question': question.text.trim(), 'times': times,
-                'follow_up_minutes': followUpEnabled ? int.parse(followUp.text.trim()) : null,
-                'share_summary': sharing,
+                'question': askConfirmation ? question.text.trim() : '', 'times': times,
+                'follow_up_minutes': askConfirmation && followUpEnabled ? int.parse(followUp.text.trim()) : null,
+                'share_summary': askConfirmation && sharing,
                 if (widget.routine['revision'] != null) 'revision': widget.routine['revision'],
               });
             },
@@ -507,6 +528,7 @@ class _ParentRoutineCardState extends State<_ParentRoutineCard> {
     final routine = widget.routine;
     final state = routine['state'];
     final followUp = routine['follow_up_minutes'];
+    final question = routine['question'] as String;
     final canShare = routine['share_summary'] == true || routine['share_summary'] == 1;
     return Card(child: Padding(
       padding: const EdgeInsets.all(16),
@@ -515,14 +537,16 @@ class _ParentRoutineCardState extends State<_ParentRoutineCard> {
         Text([routineState(state, hindi: widget.hindi), routineTimes(routine)].where((s) => s.isNotEmpty).join(' · ')),
         const SizedBox(height: 10),
         Text(routine['prompt'] as String),
-        const SizedBox(height: 4),
-        Text(routine['question'] as String),
+        if (question.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(question),
+        ],
         if (followUp != null) ...[
           const SizedBox(height: 8),
           Text(tr('One follow-up after $followUp minutes.', '$followUp मिनट बाद एक बार फिर पूछा जाएगा।')),
         ],
         if (state == 'proposed' || state == 'active') ...[
-          if (state == 'proposed') Padding(
+          if (state == 'proposed' && question.isNotEmpty) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(tr(
               'Raju may send your text or voice reply to Sarvam to understand it.',

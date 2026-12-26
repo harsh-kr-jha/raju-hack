@@ -61,7 +61,7 @@ class ConditionInput(BaseModel):
 class RoutineInput(BaseModel):
     label: ConditionTitle
     prompt: RoutineLine
-    question: RoutineLine
+    question: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
     times: list[str] = Field(min_length=1, max_length=3)
     follow_up_minutes: int | None = Field(default=None, ge=5, le=120)
     share_summary: bool = False
@@ -97,6 +97,12 @@ def visible(row):
     result["times"] = json.loads(result["times"])
     for flag in ("share_summary", "sharing"):
         result[flag] = bool(result[flag])
+    if result["prompt"]:
+        result["tools"] = ["reminder"]
+        if result["question"]:
+            result["tools"].append("check_in")
+        if result["follow_up_minutes"] is not None:
+            result["tools"].append("follow_up")
     review_needed = result.pop("review_needed", False)
     if review_needed and result["sharing"] and result["state"] == "active":
         result["review_reason"] = "Several recent check-ins needed a later reply or clarification. Review the timing or question."
@@ -225,6 +231,8 @@ def attach_routes(app, database, identity, clock, now, draft):
     @router.put("/home/routines/{routine_id}")
     def approve(routine_id: int, body: RoutineInput, phone=Depends(identity)):
         times = sorted(set(map(clock, body.times)))
+        if not body.question and (body.follow_up_minutes is not None or body.share_summary):
+            raise HTTPException(422, "Add a confirmation question before enabling follow-up or sharing.")
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
             row = accessible_routine(db, routine_id, phone, caretaker=True)
@@ -302,14 +310,15 @@ def schedule(db, moment, message):
             followup = row["follow_up_minutes"]
             follow_at = (moment + timedelta(minutes=followup)).isoformat() if followup else None
             occurrence = db.execute("""
-                INSERT OR IGNORE INTO care_occurrences(routine_id,revision,due,sent,label,prompt,question,follow_up_at)
-                VALUES(?,?,?,?,?,?,?,?) RETURNING id
+                INSERT OR IGNORE INTO care_occurrences(routine_id,revision,due,sent,label,prompt,question,follow_up_at,status)
+                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id
             """, (row["id"], row["revision"], due.isoformat(), moment.isoformat(), row["label"],
-                  row["prompt"], row["question"], follow_at)).fetchone()
+                  row["prompt"], row["question"], follow_at, "no reply" if row["question"] else "reminder sent")).fetchone()
             if occurrence:
                 occurrence_id = occurrence["id"]
-                body = "\n\n".join((row["prompt"], row["question"]))
-                message(db, row["phone"], None, "raju", body, occurrence_id=occurrence_id, prompt_target=True)
+                body = "\n\n".join(filter(None, (row["prompt"], row["question"])))
+                message(db, row["phone"], None, "raju", body, occurrence_id=occurrence_id,
+                        prompt_target=bool(row["question"]))
                 queue_alert(db, row["phone"], moment, occurrence_id, "reminder")
                 event(db, row["id"], row["revision"], "reminder_sent", moment, occurrence_id)
 
@@ -341,15 +350,15 @@ def active_occurrence(row):
                 and row["revision"] == row["current_revision"])
 
 
-def pending_occurrences(db, phone, day):
+def pending_occurrences(db, phone, day, limit=2):
     return [
-        row["id"] for row in db.execute("""
-            SELECT o.id FROM care_occurrences o JOIN routines r ON r.id=o.routine_id
+        dict(row) for row in db.execute("""
+            SELECT o.id AS occurrence_id,o.label,o.due FROM care_occurrences o JOIN routines r ON r.id=o.routine_id
             JOIN conditions c ON c.id=r.condition_id
             WHERE c.phone=? AND o.due>=? AND o.due<? AND o.status IN ('no reply','not yet','unclear','failed')
               AND r.state='active' AND o.revision=r.revision
-            ORDER BY o.due DESC LIMIT 2
-        """, (phone, f"{day}T", f"{day}U"))
+            ORDER BY o.due DESC, o.id DESC LIMIT ?
+        """, (phone, f"{day}T", f"{day}U", limit))
     ]
 
 

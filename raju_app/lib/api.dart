@@ -45,7 +45,7 @@ class Api {
 
   Future<({Uint8List bytes, String mimeType})?> audio(Object messageId) async {
     final request = await _request('/chat/$messageId/audio', 'GET');
-    final response = await request.close().timeout(const Duration(seconds: 12));
+    final response = await request.close().timeout(const Duration(seconds: 30));
     final mimeType = response.headers.contentType?.mimeType ?? '';
     if (response.statusCode != 200 || !mimeType.startsWith('audio/')) {
       await response.drain<void>().timeout(const Duration(seconds: 5));

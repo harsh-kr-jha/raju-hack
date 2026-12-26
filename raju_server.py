@@ -16,6 +16,11 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 import raju_care as care
+import raju_conversation as conversation
+import raju_companion as companion
+import raju_memory as memory
+import raju_goal_agent as goal_agent
+import raju_goals as goals
 import raju_sarvam as sarvam
 
 LOCAL = os.environ.get("RAJU_LOCAL") == "1"
@@ -119,18 +124,20 @@ def summary(db, owner, day):
             SELECT m.name, COALESCE(l.status,'no reply') status, COALESCE(l.foods,'[]') foods
             FROM members m LEFT JOIN meals l ON l.phone=m.phone AND l.day=?
             WHERE m.owner=? AND m.state='active' AND m.sharing=1
+              AND NOT EXISTS (SELECT 1 FROM goals g
+                              WHERE g.phone=m.phone AND g.kind='meal' AND g.state='active')
             ORDER BY m.name
         """, (day, owner))
     ]
 
 
 def message(db, phone, day, sender, body, kind="text", media=None, client_id=None, processing="done",
-            *, occurrence_id=None, prompt_target=False):
+            *, occurrence_id=None, goal_occurrence_id=None, prompt_target=False):
     return db.execute("""
-        INSERT INTO messages(phone,day,sender,kind,body,media,client_id,processing,created,occurrence_id,prompt_target)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO messages(phone,day,sender,kind,body,media,client_id,processing,created,occurrence_id,goal_occurrence_id,prompt_target)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
     """, (phone, day, sender, kind, body, media, client_id, processing, now().isoformat(), occurrence_id,
-          prompt_target)).lastrowid
+          goal_occurrence_id, prompt_target)).lastrowid
 
 
 def prompt(language):
@@ -144,6 +151,8 @@ def schedule(moment):
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         for row in db.execute("SELECT * FROM members WHERE state='active' AND reminders=1 AND paused=0"):
+            if goals.has_active_meal(db, row["phone"]):
+                continue
             due = datetime.fromisoformat(f"{day}T{row['lunch']}").replace(tzinfo=TZ)
             if not due <= moment < due + timedelta(hours=2):
                 continue
@@ -151,8 +160,10 @@ def schedule(moment):
                 message(db, row["phone"], day, "raju", prompt(row["language"]), prompt_target=True)
                 db.execute("INSERT OR IGNORE INTO alerts(phone,day,kind) VALUES(?,?,'lunch')", (row["phone"], day))
         care.schedule(db, moment, message)
+        goals.schedule(db, moment, message)
         for row in db.execute("SELECT * FROM homes WHERE digest<=?", (moment.strftime("%H:%M"),)):
-            if summary(db, row["owner"], day) or care.summary(db, row["owner"], day):
+            if (summary(db, row["owner"], day) or care.summary(db, row["owner"], day)
+                    or goals.digest_allowed(db, row["owner"], moment)):
                 db.execute("INSERT OR IGNORE INTO alerts(phone,day,kind) VALUES(?,?,'digest')", (row["owner"], day))
 
 
@@ -177,8 +188,9 @@ def reply_body(reply):
     return reply["body"]
 
 
-def determine(reply, occurrence=None):
-    body = reply_body(reply)
+def determine(reply, occurrence=None, *, body=None):
+    if body is None:
+        body = reply_body(reply)
     if not body:
         return "unclear", []
     if occurrence:
@@ -227,11 +239,15 @@ def process_reply():
                   if reply and reply["occurrence_id"] is not None else None)
     if not reply:
         return
+    body = None
+    voice_unreadable = False
     try:
         if reply["occurrence_id"] is not None and (not care.active_occurrence(target) or target["latest"] != reply["id"]):
             status, foods = "unclear", []
         else:
-            status, foods = determine(reply, target)
+            body = reply_body(reply)
+            voice_unreadable = reply["kind"] == "voice" and not body
+            status, foods = ("failed", []) if voice_unreadable else determine(reply, target, body=body)
     except sarvam.SarvamError as error:
         print("Sarvam reply unavailable:", error, flush=True)
         status, foods = "failed", []
@@ -244,13 +260,15 @@ def process_reply():
             active = db.execute("SELECT 1 FROM members WHERE phone=? AND state='active'", (reply["phone"],)).fetchone()
             meal = db.execute("SELECT * FROM meals WHERE phone=? AND day=?", (reply["phone"], reply["day"])).fetchone()
             current = active and meal and meal["latest"] == reply["id"]
-        if current and status == "failed" and reply["attempts"] < 2:
+        if current and status == "failed" and not voice_unreadable and reply["attempts"] < 2:
             db.execute("UPDATE messages SET attempts=attempts+1 WHERE id=?", (reply["id"],))
             return
         db.execute("UPDATE messages SET processing=?,media=NULL WHERE id=?",
                    ("failed" if current and status == "failed" else "done", reply["id"]))
         if not current:
             return
+        if reply["kind"] == "voice" and body:
+            db.execute("UPDATE messages SET body=? WHERE id=?", (body[:2000], reply["id"]))
         if target is not None:
             care.record(db, target, status, now(), message)
             return
@@ -277,8 +295,11 @@ def process_alert():
         elif kind.startswith("care:"):
             occurrence_id = int(kind.split(":")[1])
             allowed = care.active_occurrence(care.occurrence(db, phone, occurrence_id))
+        elif kind.startswith("goal:"):
+            allowed = goals.alert_allowed(db, phone, kind, now())
         else:
-            allowed = summary(db, phone, day) or care.summary(db, phone, day)
+            allowed = (summary(db, phone, day) or care.summary(db, phone, day)
+                       or goals.digest_allowed(db, phone, now()))
         tokens = db.execute("SELECT token FROM devices WHERE phone=?", (phone,)).fetchall()
     state = "done"
     expired_tokens = []
@@ -313,9 +334,35 @@ def worker(stop):
                 schedule(moment)
                 next_schedule = minute
             process_alert()
-            process_reply()
         except Exception as error:
             print("Raju worker:", type(error).__name__, flush=True)
+        stop.wait(3)
+
+
+def model_worker(stop):
+    def plan(context):
+        return goal_agent.plan(context, live=sarvam_enabled())
+
+    def interpret(body, contexts, language):
+        return goal_agent.understand(body, contexts, language, live=sarvam_enabled())
+
+    def update(context):
+        return goal_agent.propose_family_update(context, live=sarvam_enabled())
+
+    def compose(body, context, language):
+        return conversation.reply(body, context, language, live=sarvam_enabled())
+
+    def run_companion(job, moment):
+        return companion.process(database, job, moment, now, message, sarvam.transcribe)
+
+    while not stop.is_set():
+        try:
+            process_reply()
+            goals.process_job(database, now, message, plan, interpret,
+                              transcribe=sarvam.transcribe if sarvam_enabled() else None, update=update, compose=compose,
+                              companion=run_companion if sarvam_enabled() else None)
+        except Exception as error:
+            print("Raju model worker:", type(error).__name__, flush=True)
         stop.wait(3)
 
 
@@ -339,18 +386,30 @@ async def lifespan(_app):
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         care.initialize(db)
+        goals.initialize(db)
+        db.executescript(memory.SCHEMA + companion.SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
+        if "goal_occurrence_id" not in columns:
+            db.execute("ALTER TABLE messages ADD COLUMN goal_occurrence_id INTEGER")
     stop = threading.Event()
-    thread = threading.Thread(target=worker, args=(stop,), daemon=True)
-    thread.start()
+    threads = [threading.Thread(target=target, args=(stop,), daemon=True) for target in (worker, model_worker)]
+    for thread in threads:
+        thread.start()
     try:
         yield
     finally:
         stop.set()
-        thread.join(timeout=2)
+        for thread in threads:
+            thread.join(timeout=2)
 
 
 app = FastAPI(title="Raju", lifespan=lifespan)
 care.attach_routes(app, database, identity, clock, now, draft_routine)
+goals.attach_routes(
+    app, database, identity, now,
+    lambda note, context: goal_agent.suggest_goals(note, context, live=sarvam_enabled()),
+)
 AUDIO_LOCKS = tuple(threading.Lock() for _ in range(4))
 
 
@@ -381,6 +440,8 @@ class ChatInput(BaseModel):
     client_id: str = Field(min_length=8, max_length=100)
     day: str | None = None
     occurrence_id: int | None = Field(default=None, ge=1)
+    goal_occurrence_id: int | None = Field(default=None, ge=1)
+    general: bool = False
     body: str = Field(default="", max_length=2000)
     kind: Literal["text", "voice", "photo"] = "text"
     media: str | None = Field(default=None, max_length=4_000_000)
@@ -426,7 +487,8 @@ def view_home(phone=Depends(identity)):
                 """, (phone,))],
                 "today": summary(db, phone, day),
                 "digest": summary(db, phone, day) if digest_is_due else [],
-                "care_today": care_today, "care_digest": care_today if digest_is_due else []}
+                "care_today": care_today, "care_digest": care_today if digest_is_due else [],
+                "goals_today": goals.dashboard(db, phone, moment)}
 
 
 @app.post("/home/invites")
@@ -471,12 +533,46 @@ def consent(data: ConsentInput, phone=Depends(identity)):
             db.execute("DELETE FROM members WHERE phone=?", (phone,))
             db.execute("DELETE FROM meals WHERE phone=?", (phone,))
             db.execute("DELETE FROM messages WHERE phone=?", (phone,))
-            db.execute("DELETE FROM alerts WHERE phone=? AND (kind='lunch' OR kind LIKE 'care:%')", (phone,))
+            db.execute("DELETE FROM alerts WHERE phone=? AND (kind='lunch' OR kind LIKE 'care:%' OR kind LIKE 'goal:%')",
+                       (phone,))
         else:
             db.execute("UPDATE members SET state='active',reminders=?,sharing=? WHERE phone=?",
                        (data.reminders, data.sharing, phone))
             if row["state"] == "invited":
                 message(db, phone, None, "raju", "नमस्ते! मैं राजू हूँ।" if row["language"] == "hi" else "Hi, I'm Raju.")
+    return {"ok": True}
+
+
+class MemoryInput(BaseModel):
+    enabled: bool
+
+
+@app.get("/me/memory")
+def view_memory(phone=Depends(identity)):
+    with database() as db:
+        member(db, phone)
+        return {"enabled": memory.settings(db, phone)[0], "items": memory.entries(db, phone, goals.utc(now()))}
+
+
+@app.put("/me/memory")
+def set_memory(data: MemoryInput, phone=Depends(identity)):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        member(db, phone)
+        db.execute("""
+            INSERT INTO companion_memory_settings(phone,enabled) VALUES(?,?)
+            ON CONFLICT(phone) DO UPDATE SET enabled=excluded.enabled,revision=revision+1
+        """, (phone, data.enabled))
+    return {"enabled": data.enabled}
+
+
+@app.delete("/me/memory/{memory_id}")
+def forget_memory(memory_id: int, phone=Depends(identity)):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        member(db, phone)
+        if not memory.forget(db, phone, memory_id):
+            raise HTTPException(404, "This memory is unavailable.")
     return {"ok": True}
 
 
@@ -494,23 +590,32 @@ def unregister_device(data: DeviceInput, phone=Depends(identity)):
     return {"ok": True}
 
 
+def reply_targets(db, phone, moment, limit=100):
+    day = moment.date().isoformat()
+    targets = goals.pending_targets(db, phone, moment) + care.pending_occurrences(db, phone, day, limit=limit)
+    lunch = db.execute("SELECT status FROM meals WHERE phone=? AND day=?", (phone, day)).fetchone()
+    if lunch and not goals.has_active_meal(db, phone) and lunch["status"] not in ("ate", "skipped", "pending"):
+        targets.append({"day": day, "label": "Lunch", "due": None})
+    return targets
+
+
 @app.get("/chat")
 def chat(after: int = 0, phone=Depends(identity)):
     with database() as db:
         member(db, phone)
+        columns = "id,day,sender,kind,body,created,processing,occurrence_id,goal_occurrence_id,prompt_target"
         if after:
-            rows = db.execute("""
-                SELECT id,day,sender,kind,body,created,processing,occurrence_id,prompt_target FROM messages
-                WHERE phone=? AND id>? ORDER BY id LIMIT 100
+            rows = db.execute(f"""
+                SELECT {columns} FROM messages WHERE phone=? AND id>? ORDER BY id LIMIT 100
             """, (phone, after))
         else:
-            rows = db.execute("""
+            rows = db.execute(f"""
                 SELECT * FROM (
-                    SELECT id,day,sender,kind,body,created,processing,occurrence_id,prompt_target FROM messages
-                    WHERE phone=? ORDER BY id DESC LIMIT 100
+                    SELECT {columns} FROM messages WHERE phone=? ORDER BY id DESC LIMIT 100
                 ) ORDER BY id
             """, (phone,))
-        return {"messages": [dict(row, prompt_target=bool(row["prompt_target"])) for row in rows]}
+        messages = [dict(row, prompt_target=bool(row["prompt_target"])) for row in rows]
+        return {"messages": messages, "reply_targets": reply_targets(db, phone, now())}
 
 
 @app.post("/chat")
@@ -518,7 +623,8 @@ def send(data: ChatInput, phone=Depends(identity)):
     body = data.body.strip()
     if data.kind == "text" and not body:
         raise HTTPException(422, "Write a message first.")
-    if data.day is not None and data.occurrence_id is not None:
+    day, occurrence_id, goal_occurrence_id = data.day, data.occurrence_id, data.goal_occurrence_id
+    if sum(value is not None for value in (day, occurrence_id, goal_occurrence_id)) + data.general > 1:
         raise HTTPException(422, "Reply to one check-in at a time.")
     media = None
     if data.kind != "text":
@@ -528,50 +634,65 @@ def send(data: ChatInput, phone=Depends(identity)):
             raise HTTPException(422, "Invalid attachment.") from None
         if not media:
             raise HTTPException(422, "Choose an attachment.")
+    moment = now()
+    today = moment.date().isoformat()
+    stopping = data.kind == "text" and body.casefold() in {"stop", "बंद", "बंद करो"}
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         row = member(db, phone)
         existing = db.execute("SELECT id FROM messages WHERE phone=? AND client_id=?", (phone, data.client_id)).fetchone()
         if existing:
             return {"id": existing["id"]}
-        day = data.day or now().date().isoformat()
-        meal = db.execute("SELECT status FROM meals WHERE phone=? AND day=?", (phone, day)).fetchone()
-        stopping = data.kind == "text" and body.casefold() in {"stop", "बंद", "बंद करो"}
-        occurrence_id = data.occurrence_id
-        ambiguous = False
-        if not stopping and data.day is None and occurrence_id is None:
-            open_care = care.pending_occurrences(db, phone, day)
-            open_lunch = meal and meal["status"] not in ("ate", "skipped")
-            ambiguous = bool(open_care and (open_lunch or len(open_care) > 1))
-            if len(open_care) == 1 and not ambiguous:
-                occurrence_id = open_care[0]
-        if not stopping and occurrence_id is not None:
-            if not care.active_occurrence(care.occurrence(db, phone, occurrence_id)):
-                raise HTTPException(422, "This care check-in is unavailable.")
-        if not stopping and data.day and not meal:
-            raise HTTPException(422, "This check-in is unavailable.")
-        if stopping:
-            occurrence_id = None
-        process_lunch = bool(meal and occurrence_id is None and not stopping and not ambiguous)
-        process = process_lunch or occurrence_id is not None
-        mid = message(db, phone, day if process_lunch else None, "you", body, data.kind,
-                      media if process else None, data.client_id, "pending" if process else "done",
-                      occurrence_id=occurrence_id)
         if stopping:
             db.execute("UPDATE members SET reminders=0 WHERE phone=?", (phone,))
-            care.stop_routines(db, phone, now())
+            care.stop_routines(db, phone, moment)
+            goals.stop(db, phone, moment)
+            mid = message(db, phone, None, "you", body, client_id=data.client_id)
             message(db, phone, None, "raju", "रिमाइंडर बंद हैं।" if row["language"] == "hi" else "Reminders are off.")
-        elif occurrence_id is not None:
+            return {"id": mid}
+
+        ambiguous = False
+        if not data.general and day is None and occurrence_id is None and goal_occurrence_id is None:
+            available = reply_targets(db, phone, moment, limit=2)
+            ambiguous = len(available) > 1
+            if len(available) == 1:
+                day = available[0].get("day")
+                occurrence_id = available[0].get("occurrence_id")
+                goal_occurrence_id = available[0].get("goal_occurrence_id")
+        if occurrence_id is not None:
+            target = care.occurrence(db, phone, occurrence_id)
+            if not care.active_occurrence(target) or not target["question"]:
+                raise HTTPException(422, "This care check-in is unavailable.")
+        if goal_occurrence_id is not None and not goals.valid_target(db, phone, goal_occurrence_id):
+            raise HTTPException(422, "This goal check-in is unavailable.")
+        meal_day = day or today
+        meal = db.execute("SELECT 1 FROM meals WHERE phone=? AND day=?", (phone, meal_day)).fetchone()
+        if day and not meal:
+            raise HTTPException(422, "This check-in is unavailable.")
+
+        needs_routing = not ambiguous and day is None and occurrence_id is None
+        legacy_target = occurrence_id is not None or day is not None
+        mid = message(db, phone, meal_day if day else None, "you", body, data.kind,
+                      media if legacy_target or needs_routing else None, data.client_id,
+                      "pending" if legacy_target else "done",
+                      occurrence_id=occurrence_id, goal_occurrence_id=goal_occurrence_id)
+        if needs_routing and goals.enqueue_inbound(db, phone, mid, goal_occurrence_id, moment, converse=data.general):
+            return {"id": mid}
+        if goal_occurrence_id is not None:
+            raise HTTPException(422, "This goal check-in is unavailable.")
+        if occurrence_id is not None:
             db.execute("UPDATE care_occurrences SET latest=?,status='pending' WHERE id=?", (mid, occurrence_id))
-        elif process_lunch:
+        elif not data.general and not ambiguous and meal and (day or not goals.has_active_meal(db, phone)):
+            db.execute("UPDATE messages SET day=?,processing='pending' WHERE id=?", (meal_day, mid))
             db.execute("UPDATE meals SET latest=?,status='pending',foods='[]' WHERE phone=? AND day=?",
-                       (mid, phone, day))
-        elif ambiguous:
-            message(db, phone, None, "raju", "किस सवाल का जवाब है? उस संदेश पर जवाब दें।" if row["language"] == "hi"
-                    else "Which check-in is this for? Please reply to that message.")
+                       (mid, phone, meal_day))
         else:
-            message(db, phone, None, "raju", "आज का सवाल आने पर जवाब दें।" if row["language"] == "hi"
-                    else "You can reply when your next check-in arrives.")
+            db.execute("UPDATE messages SET media=NULL WHERE id=?", (mid,))
+            if ambiguous:
+                reply = "किस सवाल का जवाब है?" if row["language"] == "hi" else "Which check-in is this for?"
+            else:
+                reply = "आपका संदेश मिल गया।" if row["language"] == "hi" else "I received your message."
+            message(db, phone, None, "raju", reply)
         return {"id": mid}
 
 
