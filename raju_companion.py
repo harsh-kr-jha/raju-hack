@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import re
 import json
 
+import raju_family as family
 import raju_agent as agent
 import raju_goals as goals
 import raju_memory as memory
@@ -306,6 +307,7 @@ def process(database, job, moment, now, message, transcribe, *, decide=None):
             return True
         if item["kind"] == "voice":
             db.execute("UPDATE messages SET body=? WHERE id=? AND phone=?", (body, item["id"], job["phone"]))
+            family.capture_help(db, job["phone"], item["id"], body, moment)
         actions, confirmed = apply_changes(db, job, item, body, token, decision, moment)
         fresh = token[0] == item["id"] == head(db, job["phone"])
         reply = agent.safe_text(decision.get("reply")) if fresh else None

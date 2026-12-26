@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'api.dart';
 import 'care.dart';
 import 'goals.dart';
+import 'family.dart';
 import 'theme.dart';
 
 class CareHome extends StatefulWidget {
@@ -157,6 +158,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final digest = dashboard?['digest'] as List? ?? [];
     final care = dashboard?['care_today'] as List? ?? [];
     final goals = dashboard?['goals_today'] as List? ?? [];
+    final urgent = dashboard?['incidents'] as List? ?? [];
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Row(mainAxisSize: MainAxisSize.min, children: [
@@ -172,6 +174,23 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
           if (error != null) ListTile(title: Text(error!), trailing: TextButton(onPressed: refresh, child: const Text('Retry'))),
           if (dashboard != null && home == null)
             FilledButton(onPressed: busy ? null : () => edit('Home'), child: const Text('Create family Home')),
+          for (final item in urgent)
+            Card(color: theme.colorScheme.errorContainer, child: Column(children: [
+              ListTile(leading: const Icon(Icons.warning_amber_rounded),
+                title: Text("${item['name']} · Urgent update"),
+                subtitle: Text(item['origin'] == 'serious_event'
+                  ? 'A serious concern was reported in chat.' : 'Requested help.')),
+              Wrap(spacing: 8, children: [
+                TextButton(onPressed: () => run(() => const MethodChannel('raju/android').invokeMethod<void>('dial', {'phone': item['phone']})),
+                  child: const Text('Call now')),
+                if (item['state'] == 'open')
+                  TextButton(onPressed: busy ? null : () => change('/home/incidents/${item['id']}/acknowledge', 'POST'),
+                    child: const Text('Acknowledge')),
+                if (item['state'] == 'acknowledged')
+                  TextButton(onPressed: busy ? null : () => change('/home/incidents/${item['id']}/resolve', 'POST'),
+                    child: const Text('Resolve')),
+              ]),
+            ])),
           if (home != null) ...[
             Text(home['name'] as String, style: theme.textTheme.headlineMedium),
             const SizedBox(height: 8),
@@ -203,6 +222,8 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                   tooltip: 'Parent options', enabled: !busy,
                   onSelected: (option) {
                     switch (option) {
+                      case 'summary':
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => FamilyReportPage(api: widget.api, parent: entry)));
                       case 'goals': openGoals(entry);
                       case 'care': openCare(entry);
                       case 'schedule': edit('Schedule', entry);
@@ -210,6 +231,8 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                     }
                   },
                   itemBuilder: (_) => [
+                    if (entry['state'] == 'active')
+                      const PopupMenuItem(value: 'summary', child: Text('Read summary')),
                     const PopupMenuItem(value: 'goals', child: Text('Care goals')),
                     const PopupMenuItem(value: 'care', child: Text('Care plan')),
                     const PopupMenuItem(value: 'schedule', child: Text('Lunch schedule')),

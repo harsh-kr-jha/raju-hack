@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
+import raju_family as family
 from raju_conversation import KNEE, walking_focus
 from raju_goal_agent import FAMILY_QUESTIONS, goal_questions
 
@@ -1043,6 +1044,7 @@ def apply_inbound(db, job, snapshot, body, decisions, conversation_reply, moment
             record_outcome(db, job, moment, "voice_unreadable", source=source, state="failed")
             return
         db.execute("UPDATE messages SET body=? WHERE id=? AND phone=?", (body[:2000], source, job["phone"]))
+        family.capture_help(db, job["phone"], source, body, moment)
     candidates = {entry["goal_id"]: entry["revision"] for entry in snapshot}
     permitted = {entry["goal_id"] for entry in contexts}
     decisions = decisions if isinstance(decisions, list) else []

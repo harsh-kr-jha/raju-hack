@@ -15,6 +15,7 @@ import 'package:record/record.dart';
 import 'api.dart';
 import 'care.dart';
 import 'goals.dart';
+import 'family.dart';
 import 'theme.dart';
 
 class Chat extends StatefulWidget {
@@ -483,6 +484,35 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     }
   }
 
+  String? helpRequestId;
+
+  Future<void> askForHelp() async {
+    final action = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: Text(tr('Ask for help now', 'अभी मदद माँगें')),
+      content: Text(tr('Send an urgent request to your caretaker. You can also call directly.',
+        'देखभाल करने वाले को तुरंत संदेश भेजें। आप सीधे फ़ोन भी कर सकते हैं।')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel', 'रद्द करें'))),
+        if (familyPhone != null)
+          TextButton(onPressed: () => Navigator.pop(context, 'call'), child: Text(tr('Call', 'फ़ोन करें'))),
+        FilledButton(onPressed: () => Navigator.pop(context, 'send'), child: Text(tr('Send request', 'अनुरोध भेजें'))),
+      ],
+    ));
+    if (!mounted || action == null) return;
+    if (action == 'call') { await callFamily(); return; }
+    final key = helpRequestId ??= DateTime.now().microsecondsSinceEpoch.toString();
+    try {
+      await widget.api.call('/me/help', method: 'POST', data: {'request_id': key});
+      helpRequestId = null;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        tr('Help request queued. Call directly if you need to reach your family now.',
+          'मदद का अनुरोध दर्ज हुआ। तुरंत संपर्क के लिए सीधे फ़ोन करें।'),
+      )));
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    }
+  }
+
   Future<void> settings() async {
     bool reminders = widget.member['reminders'] == 1;
     bool sharing = widget.member['sharing'] == 1;
@@ -492,10 +522,13 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           SwitchListTile(title: Text(tr('Reminders', 'रिमाइंडर')), value: reminders,
             onChanged: (v) => update(() => reminders = v)),
-          SwitchListTile(title: Text(tr('Share summaries', 'सार साझा करें')), value: sharing,
+          SwitchListTile(title: Text(tr('Share meal and routine updates', 'खाने और दिनचर्या की जानकारी साझा करें')),
+            value: sharing,
             onChanged: (v) => update(() => sharing = v)),
           TextButton(onPressed: () => Navigator.pop(context, 'preferences'),
             child: Text(tr('Check-in preferences', 'रिमाइंडर की पसंद'))),
+          TextButton(onPressed: () => Navigator.pop(context, 'family'),
+            child: Text(tr('Chat summaries and urgent alerts', 'चैट का सारांश और ज़रूरी अलर्ट'))),
           TextButton(onPressed: () => Navigator.pop(context, 'memory'),
             child: Text(tr('Memory', 'यादें'))),
           TextButton(onPressed: () => Navigator.pop(context, 'signout'), child: Text(tr('Sign out', 'साइन आउट'))),
@@ -506,6 +539,11 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       ),
     ));
     if (!mounted || action == null) return;
+    if (action == 'family') {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+        FamilySharingPage(api: widget.api, hindi: tr('en', 'hi') == 'hi')));
+      return;
+    }
     if (action == 'memory') {
       await openMemory();
       return;
@@ -538,6 +576,24 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> keepPrivate(Object id) async {
+    final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(tr('Keep this message private?', 'यह संदेश निजी रखें?')),
+      content: Text(tr('Raju will exclude it from future family summaries.',
+        'राजू इसे आगे के पारिवारिक सारांश में शामिल नहीं करेगा।')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel', 'रद्द करें'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Keep private', 'निजी रखें'))),
+      ],
+    ));
+    if (confirm != true || !mounted) return;
+    try {
+      await widget.api.call('/me/family-sharing/private/$id', method: 'PUT');
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    }
+  }
+
   Widget bubble(Json item) {
     final mine = item['sender'] == 'you';
     final occurrence = item['occurrence_id'];
@@ -554,7 +610,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     final stamp = (item['created'] as String).split('T');
     return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+      child: GestureDetector(onLongPress: mine ? () => keepPrivate(item['id']) : null, child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .82),
         decoration: BoxDecoration(
@@ -602,7 +658,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
                 ),
             ]),
         ]),
-      ));
+      )));
   }
 
   @override
@@ -622,6 +678,8 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         const SizedBox(width: 10),
         Text(tr('Raju', 'राजू')),
       ]), actions: [
+        IconButton(onPressed: askForHelp, icon: const Icon(Icons.sos),
+          tooltip: tr('Ask for help now', 'अभी मदद माँगें')),
         if (familyPhone != null)
           IconButton(onPressed: callFamily,
             icon: const Icon(Icons.phone_outlined), tooltip: tr('Call my family', 'परिवार को फ़ोन करें')),

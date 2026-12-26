@@ -16,6 +16,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 import raju_care as care
+import raju_family as family
 import raju_conversation as conversation
 import raju_companion as companion
 import raju_memory as memory
@@ -161,6 +162,7 @@ def schedule(moment):
                 db.execute("INSERT OR IGNORE INTO alerts(phone,day,kind) VALUES(?,?,'lunch')", (row["phone"], day))
         care.schedule(db, moment, message)
         goals.schedule(db, moment, message)
+        family.schedule(db, moment)
         for row in db.execute("SELECT * FROM homes WHERE digest<=?", (moment.strftime("%H:%M"),)):
             if (summary(db, row["owner"], day) or care.summary(db, row["owner"], day)
                     or goals.digest_allowed(db, row["owner"], moment)):
@@ -269,6 +271,7 @@ def process_reply():
             return
         if reply["kind"] == "voice" and body:
             db.execute("UPDATE messages SET body=? WHERE id=?", (body[:2000], reply["id"]))
+            family.capture_help(db, reply["phone"], reply["id"], body, now())
         if target is not None:
             care.record(db, target, status, now(), message)
             return
@@ -295,6 +298,12 @@ def process_alert():
         elif kind.startswith("care:"):
             occurrence_id = int(kind.split(":")[1])
             allowed = care.active_occurrence(care.occurrence(db, phone, occurrence_id))
+        elif kind == "family_digest":
+            allowed = db.execute("""
+                SELECT 1 FROM members m JOIN family_sharing s ON s.phone=m.phone
+                JOIN family_reports r ON r.phone=m.phone AND r.version=s.version
+                WHERE m.owner=? AND m.state='active' AND s.detailed=1 LIMIT 1
+            """, (phone,)).fetchone()
         elif kind.startswith("goal:"):
             allowed = goals.alert_allowed(db, phone, kind, now())
         else:
@@ -337,6 +346,53 @@ def worker(stop):
         except Exception as error:
             print("Raju worker:", type(error).__name__, flush=True)
         stop.wait(3)
+
+
+def send_urgent(tokens, incident):
+    if LOCAL:
+        return False
+    from firebase_admin import messaging
+    accepted = False
+    for token in tokens:
+        try:
+            messaging.send(messaging.Message(
+                token=token, data={"incident_id": incident},
+                notification=messaging.Notification(title="Raju • Urgent update", body="Open Raju to respond."),
+                android=messaging.AndroidConfig(priority="high", ttl=timedelta(minutes=2),
+                    notification=messaging.AndroidNotification(tag=f"incident-{incident}")),
+            ))
+            accepted = True
+        except Exception as error:
+            print("Urgent notification:", type(error).__name__, flush=True)
+    return accepted
+
+
+def urgent_worker(stop):
+    while not stop.is_set():
+        try:
+            family.dispatch(database, now(), send_urgent)
+        except Exception as error:
+            print("Urgent delivery:", type(error).__name__, flush=True)
+        stop.wait(1)
+
+
+def family_worker(stop):
+    while not stop.is_set():
+        try:
+            family.process_report(database, now(), sarvam_enabled())
+        except Exception as error:
+            print("Family report:", type(error).__name__, flush=True)
+        stop.wait(2)
+
+
+def safety_worker(stop):
+    while not stop.is_set():
+        try:
+            family.process_safety(database, now(), sarvam_enabled(),
+                                  automatic=os.environ.get("RAJU_AUTO_URGENT") == "1" and not LOCAL)
+        except Exception as error:
+            print("Safety screening:", type(error).__name__, flush=True)
+        stop.wait(1)
 
 
 def model_worker(stop):
@@ -387,13 +443,13 @@ async def lifespan(_app):
         db.executescript(SCHEMA)
         care.initialize(db)
         goals.initialize(db)
-        db.executescript(memory.SCHEMA + companion.SCHEMA)
+        db.executescript(memory.SCHEMA + companion.SCHEMA + family.SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
         if "goal_occurrence_id" not in columns:
             db.execute("ALTER TABLE messages ADD COLUMN goal_occurrence_id INTEGER")
     stop = threading.Event()
-    threads = [threading.Thread(target=target, args=(stop,), daemon=True) for target in (worker, model_worker)]
+    threads = [threading.Thread(target=target, args=(stop,), daemon=True) for target in (worker, model_worker, family_worker, safety_worker, urgent_worker)]
     for thread in threads:
         thread.start()
     try:
@@ -405,6 +461,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Raju", lifespan=lifespan)
+family.attach(app, database, identity, now, sarvam_enabled)
 care.attach_routes(app, database, identity, clock, now, draft_routine)
 goals.attach_routes(
     app, database, identity, now,
@@ -488,7 +545,7 @@ def view_home(phone=Depends(identity)):
                 "today": summary(db, phone, day),
                 "digest": summary(db, phone, day) if digest_is_due else [],
                 "care_today": care_today, "care_digest": care_today if digest_is_due else [],
-                "goals_today": goals.dashboard(db, phone, moment)}
+                "goals_today": goals.dashboard(db, phone, moment), "incidents": family.incidents(db, phone)}
 
 
 @app.post("/home/invites")
@@ -676,6 +733,8 @@ def send(data: ChatInput, phone=Depends(identity)):
                       media if legacy_target or needs_routing else None, data.client_id,
                       "pending" if legacy_target else "done",
                       occurrence_id=occurrence_id, goal_occurrence_id=goal_occurrence_id)
+        if data.kind == "text":
+            family.capture_help(db, phone, mid, body, moment)
         if needs_routing and goals.enqueue_inbound(db, phone, mid, goal_occurrence_id, moment, converse=data.general):
             return {"id": mid}
         if goal_occurrence_id is not None:
