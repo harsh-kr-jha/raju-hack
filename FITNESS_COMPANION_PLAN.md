@@ -6,6 +6,8 @@ Raju's job is to help a parent build a routine they want to keep. The best evide
 
 Start with one parent, one activity they care about and several weeks of ordinary life. Use the existing Flutter, FastAPI, SQLite and Sarvam stack. Give the same agent responsibility for the conversation and the next contact. Keep a separate, restricted view for the caretaker.
 
+The [caretaker summary and urgent update plan](CARETAKER_SUMMARY_PLAN.md) extends the family view with parent-approved conversation summaries, scheduled and on-demand reports, and an urgent contact path.
+
 ## 1. What a good day looks like
 
 The son writes “Papa used to love evening walks. Ask how his knees feel and help him get back into a routine.” Raju drafts **Evening walks** with an optional comfort check, a contact window and a maximum frequency. The son reviews one plain-language card. He can edit the boundaries without choosing tools or classifying the goal. The parent accepts, changes or declines it, and separately chooses what to share.
