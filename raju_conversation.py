@@ -1,6 +1,7 @@
 """Compose one private parent-facing turn. This module has no write tools."""
 
 import re
+from raju_timing import TIME_RULES, open_question_reply
 
 from raju_sarvam import SarvamError, _json_chat
 
@@ -111,6 +112,9 @@ def fallback(body, context, language, *, may_ask=True):
 
 def reply(body, context, language, *, live):
     """Use a bounded context; fall back to a local reply if Sarvam is unavailable."""
+    guarded = open_question_reply(body, context.get("timing", {}), language == "hi")
+    if guarded:
+        return guarded
     settled = settled_reply(body, language)
     if settled:
         return settled
@@ -119,7 +123,7 @@ def reply(body, context, language, *, live):
         return fallback(body, context, language, may_ask=may_ask)
     try:
         result = _json_chat(
-            PARENT_PROMPT,
+            PARENT_PROMPT + TIME_RULES,
             {"language": language, "parent_message": body[:1600], "may_ask": may_ask, **context},
             max_tokens=160,
         )

@@ -1,6 +1,7 @@
 """Bounded Sarvam conversation and review decisions."""
 import json
 
+from raju_timing import TIME_RULES
 import raju_memory as memory
 from raju_conversation import MEDICAL_DIRECTIVE
 from raju_sarvam import SarvamError, chat_messages
@@ -79,7 +80,7 @@ def decide(snapshot, lookup, *, review=False):
     terminal_name = terminal["function"]["name"]
     reads = [OPTIONS, SEARCH, THREAD] if snapshot["memory_enabled"] else [OPTIONS]
     messages = [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": PROMPT + TIME_RULES},
         {"role": "user", "content": json.dumps(snapshot, ensure_ascii=False)},
     ]
     retrieved = set()

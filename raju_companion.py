@@ -6,6 +6,7 @@ import json
 import raju_family as family
 import raju_agent as agent
 import raju_goals as goals
+from raju_timing import timing, open_question_reply, quiet_now
 import raju_memory as memory
 from raju_sarvam import _clock_times
 
@@ -58,12 +59,13 @@ def snapshot(db, job, moment, *, item=None, body="", target=None):
     enabled, revision = memory.settings(db, phone)
     recent = db.execute("""
         SELECT m.id,m.sender,m.created,substr(m.body,1,360) AS body FROM messages m
-        WHERE m.phone=? AND (m.sender!='you' OR m.id<?) AND m.body!='' AND m.created>=?
+        WHERE m.phone=? AND (? IS NULL OR m.id<?) AND m.body!='' AND m.created>=?
         AND NOT EXISTS (SELECT 1 FROM companion_forgotten f WHERE f.phone=m.phone AND f.source=m.id)
         ORDER BY m.id DESC LIMIT 10
-    """, (phone, before, (moment - timedelta(hours=2)).isoformat())).fetchall()
+    """, (phone, before if item else None, before, (moment - timedelta(hours=2)).isoformat())).fetchall()
     data = {
         "local_time": moment.isoformat(), "trigger": "chat" if item else "scheduled_review",
+        "timing": timing(db, phone, moment, goals.profile(db, phone), item),
         "message": body[:2000], "memory_enabled": enabled,
         "recent": [dict(turn) for turn in reversed(recent)],
         "goals": [{"id": row["id"], "label": row["label"], "kind": row["kind"],
@@ -289,7 +291,13 @@ def process(database, job, moment, now, message, transcribe, *, decide=None, rea
         data["reply_language"] = "Hindi" if language[0] == "hi" else "English"
         reason = review_block(db, job, moment) if not item else None
     decision = {}
-    if not reason:
+    guarded = open_question_reply(model_text, data["timing"], language[0] == "hi") if item else None
+    if (not guarded and item and not target and data["timing"]["fresh_check_in"]
+            and re.fullmatch(r"(?:yes|ok(?:ay)?|sure|haan|हाँ|हां|ठीक है)[.!। ]*", model_text.strip(), re.I)):
+        guarded = "आप किस बात के लिए कह रहे हैं?" if language[0] == "hi" else "What are you saying yes to?"
+    if guarded:
+        decision = {"reply": guarded, "changes": []}
+    elif not reason:
         before = item["id"] if item else token[0] + 1
         decision = decide(data, lambda name, args: lookup(database, job["phone"], before, moment, token, name, args),
                           review=item is None)
@@ -336,6 +344,8 @@ class StaleCompanionContext(RuntimeError):
 
 
 def review_block(db, job, moment):
+    if quiet_now(moment, goals.profile(db, job["phone"])):
+        return "quiet_hours"
     row = goals.get_goal(db, job["goal_id"])
     if not goals.goal_active(row, job["revision"]):
         return "goal_changed"

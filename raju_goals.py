@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
+from raju_timing import quiet_now, timing
 import raju_family as family
 from raju_conversation import KNEE, walking_focus
 from raju_goal_agent import FAMILY_QUESTIONS, goal_questions
@@ -629,6 +630,8 @@ def parent_adaptive_count(db, phone, moment):
 
 
 def adaptive_block(db, row, local_day, moment):
+    if row["kind"] not in FIXED and quiet_now(moment, profile(db, row["phone"])):
+        return "quiet_hours"
     state = check_state(db, row, local_day)
     if state["answered"]:
         return "already_reported"
@@ -916,10 +919,10 @@ def inbound_inputs(db, job):
 
 def conversation_context(db, item, candidates, moment):
     rows = db.execute("""
-        SELECT sender,body FROM messages WHERE phone=? AND id<? AND body!='' AND created>=?
+        SELECT sender,body,created FROM messages WHERE phone=? AND id<? AND body!='' AND created>=?
         ORDER BY id DESC LIMIT 8
     """, (item["phone"], item["id"], (moment - timedelta(days=3)).isoformat())).fetchall()
-    recent = [{"speaker": "parent" if row["sender"] == "you" else "raju", "text": row["body"][:360]}
+    recent = [{"speaker": "parent" if row["sender"] == "you" else "raju", "text": row["body"][:360], "sent_at": row["created"]}
               for row in reversed(rows)]
     focused = []
     for candidate in candidates:
@@ -936,7 +939,7 @@ def conversation_context(db, item, candidates, moment):
                         "recent_reports": [row["detail"][:180] for row in observations]})
         if len(focused) == 3:
             break
-    return {"recent": recent, "goals": focused}
+    return {"recent": recent, "goals": focused, "timing": timing(db, item["phone"], moment, profile(db, item["phone"]), item)}
 
 
 def input_body(item, transcribe, *, read_voice=None):
