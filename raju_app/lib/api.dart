@@ -11,25 +11,46 @@ const apkUrl = String.fromEnvironment('RAJU_APK_URL');
 typedef Json = Map<String, dynamic>;
 
 class Api {
-  final _client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+  final _client = _newClient();
   String? demoPhone;
 
   bool get signedIn => demo ? demoPhone != null : FirebaseAuth.instance.currentUser != null;
 
-  Future<HttpClientRequest> _request(String path, String method) async {
+  static HttpClient _newClient() => HttpClient()
+    ..connectionTimeout = const Duration(seconds: 12)
+    ..idleTimeout = const Duration(seconds: 3);
+
+  Future<HttpClientRequest> _request(String path, String method, HttpClient client) async {
     final uri = Uri.parse('$apiRoot$path');
     if (!demo && uri.scheme != 'https') {
       throw Exception('Set RAJU_API to your HTTPS server.');
     }
     final token = demo ? demoPhone : await FirebaseAuth.instance.currentUser?.getIdToken();
     if (token == null) throw Exception('Sign in to continue.');
-    final request = await _client.openUrl(method, uri);
+    final request = await client.openUrl(method, uri);
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     return request;
   }
 
   Future<Json> call(String path, {String method = 'GET', Json? data}) async {
-    final request = await _request(path, method);
+    try {
+      return await _jsonRequest(path, method, data, _client);
+    } on HttpException {
+      if (method != 'GET') rethrow;
+    } on SocketException {
+      if (method != 'GET') rethrow;
+    }
+    // An idle socket can close just as a read starts. Retry on a fresh connection.
+    final freshClient = _newClient();
+    try {
+      return await _jsonRequest(path, method, data, freshClient);
+    } finally {
+      freshClient.close(force: true);
+    }
+  }
+
+  Future<Json> _jsonRequest(String path, String method, Json? data, HttpClient client) async {
+    final request = await _request(path, method, client);
     if (data != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(data));
@@ -44,7 +65,7 @@ class Api {
   }
 
   Future<({Uint8List bytes, String mimeType})?> audio(Object messageId) async {
-    final request = await _request('/chat/$messageId/audio', 'GET');
+    final request = await _request('/chat/$messageId/audio', 'GET', _client);
     final response = await request.close().timeout(const Duration(seconds: 30));
     final mimeType = response.headers.contentType?.mimeType ?? '';
     if (response.statusCode != 200 || !mimeType.startsWith('audio/')) {
