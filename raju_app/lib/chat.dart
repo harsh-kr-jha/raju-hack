@@ -16,6 +16,7 @@ import 'api.dart';
 import 'care.dart';
 import 'goals.dart';
 import 'family.dart';
+import 'languages.dart';
 import 'theme.dart';
 
 class Chat extends StatefulWidget {
@@ -115,7 +116,9 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       final nearEnd = !scroll.hasClients || scroll.position.extentAfter < 144;
       final changed = messages.isEmpty || fresh.isEmpty || fresh.last['id'] != messages.last['id'];
       final previousId = messages.lastOrNull?['id'] as int?;
-      final readLatest = loaded && changed && previousId != null && preferences['read_aloud'] == true &&
+      final pendingTranslations = messages.where((item) => item['translation_pending'] == true)
+          .map((item) => item['id']).toSet();
+      final readLatest = loaded && previousId != null && preferences['read_aloud'] == true &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
           ModalRoute.of(context)?.isCurrent == true && clip == null && !recording;
       if (!loaded || changed || !sameRows(targets, replyTargets) || !sameRows(fresh, messages)) {
@@ -124,8 +127,9 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       if (changed && nearEnd) scrollToEnd();
       if (readLatest) {
         final question = fresh.reversed.where((item) =>
-            (item['id'] as int) > previousId && item['sender'] == 'raju' &&
-            item['prompt_target'] == true).firstOrNull;
+            item['sender'] == 'raju' && item['prompt_target'] == true &&
+            item['translation_pending'] != true &&
+            ((item['id'] as int) > previousId || pendingTranslations.contains(item['id']))).firstOrNull;
         if (question != null) unawaited(speak(question));
       }
     } catch (e) {
@@ -404,7 +408,9 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   }
 
   Future<void> speak(Json item) async {
-    if (speaking != null || recording) return;
+    if (speaking != null || recording || item['translation_pending'] == true) return;
+    final preferred = ChatLanguage.forCode(widget.member['language']);
+    final written = ChatLanguage.forCode(item['body_language'] ?? preferred.code);
     final generation = ++playbackGeneration;
     setState(() => speaking = item['id']);
     bool filePlaying = false;
@@ -412,7 +418,8 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       await player.stop();
       await speech.stop();
       try {
-        final audio = await widget.api.audio(item['id'] as Object);
+        final audio = preferred.bulbul && preferred.code == written.code
+            ? await widget.api.audio(item['id'] as Object) : null;
         if (!mounted || generation != playbackGeneration) return;
         if (audio != null && audio.bytes.isNotEmpty) {
           final cache = await getTemporaryDirectory();
@@ -432,7 +439,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         if (generation == playbackGeneration) await deleteSpokenFile();
       }
       if (!mounted || generation != playbackGeneration) return;
-      final language = hi ? 'hi-IN' : 'en-IN';
+      final language = written.androidLocale;
       if (await speech.isLanguageAvailable(language) != true) throw StateError('Voice unavailable');
       await speech.awaitSpeakCompletion(true);
       await speech.setLanguage(language);
@@ -440,7 +447,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       if (await speech.speak(item['body'] as String) != 1) throw StateError('Playback failed');
     } catch (_) {
       if (mounted && generation == playbackGeneration) {
-        setState(() => error = tr('Couldn’t play this message. Check media volume and try again.',
+        setState(() => error = tr('Couldn’t play this message. Check the Android voice for ${written.name}.',
           'संदेश नहीं बज पाया। आवाज़ की सेटिंग जाँचकर फिर कोशिश करें।'));
       }
     } finally {
@@ -519,12 +526,14 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     final action = await showDialog<String>(context: context, builder: (context) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
         title: Text(tr('Settings', 'सेटिंग्स')),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           SwitchListTile(title: Text(tr('Reminders', 'रिमाइंडर')), value: reminders,
             onChanged: (v) => update(() => reminders = v)),
           SwitchListTile(title: Text(tr('Share meal and routine updates', 'खाने और दिनचर्या की जानकारी साझा करें')),
             value: sharing,
             onChanged: (v) => update(() => sharing = v)),
+          TextButton(onPressed: () => Navigator.pop(context, 'language'),
+            child: Text('${tr('Chat language', 'चैट की भाषा')} · ${ChatLanguage.forCode(widget.member['language']).name}')),
           TextButton(onPressed: () => Navigator.pop(context, 'preferences'),
             child: Text(tr('Check-in preferences', 'रिमाइंडर की पसंद'))),
           TextButton(onPressed: () => Navigator.pop(context, 'family'),
@@ -533,12 +542,26 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
             child: Text(tr('Memory', 'यादें'))),
           TextButton(onPressed: () => Navigator.pop(context, 'signout'), child: Text(tr('Sign out', 'साइन आउट'))),
           TextButton(onPressed: () => Navigator.pop(context, 'leave'), child: Text(tr('Leave Home', 'होम छोड़ें'))),
-        ]),
+        ])),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel', 'रद्द करें'))),
           FilledButton(onPressed: () => Navigator.pop(context, 'save'), child: Text(tr('Save', 'सेव करें')))],
       ),
     ));
     if (!mounted || action == null) return;
+    if (action == 'language') {
+      final current = ChatLanguage.forCode(widget.member['language']).code;
+      final selected = await showChatLanguages(context, selected: current);
+      if (!mounted || selected == null || selected == current) return;
+      try {
+        await stopReadAloud();
+        await widget.api.call('/me/language', method: 'PUT', data: {'language': selected});
+        await widget.onChanged();
+        if (mounted) await refresh();
+      } catch (e) {
+        if (mounted) setState(() => error = errorText(e));
+      }
+      return;
+    }
     if (action == 'family') {
       await Navigator.push(context, MaterialPageRoute(builder: (_) =>
         FamilySharingPage(api: widget.api, hindi: tr('en', 'hi') == 'hi')));
@@ -625,7 +648,15 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
         ),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text(label, style: TextStyle(fontSize: preferences['large_text'] == true ? 22 : 18, height: 1.35)),
+          Text(label, textDirection: {'ks', 'sd', 'ur'}.contains(item['body_language']) ? TextDirection.rtl : null,
+            style: TextStyle(fontSize: preferences['large_text'] == true ? 22 : 18, height: 1.35)),
+          if (item['translation_pending'] == true) const Text('Translating…'),
+          if (item['translation_pending'] == false) const Text('Showing the original message'),
+          if (item['original_body'] is String)
+            TextButton(onPressed: () => showDialog<void>(context: context, builder: (context) => AlertDialog(
+              title: const Text('Original message'), content: SelectableText(item['original_body'] as String),
+              actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+            )), child: const Text('View original')),
           if (mine && item['kind'] == 'voice') ...[
             if (body.isNotEmpty) Text(body),
             if (item['processing'] == 'agent_pending' || item['processing'] == 'pending')
@@ -638,7 +669,8 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
             Wrap(children: [
               IconButton(
                 tooltip: speaking == item['id'] ? tr('Stop playback', 'आवाज़ रोकें') : tr('Read aloud', 'सुनें'),
-                onPressed: recording ? null : speaking == item['id'] ? stopReadAloud : speaking != null ? null : () => speak(item),
+                onPressed: recording || item['translation_pending'] == true ? null
+                    : speaking == item['id'] ? stopReadAloud : speaking != null ? null : () => speak(item),
                 icon: speaking == item['id']
                   ? const Icon(Icons.stop_circle_outlined)
                   : const Icon(Icons.volume_up_outlined),

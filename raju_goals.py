@@ -939,11 +939,13 @@ def conversation_context(db, item, candidates, moment):
     return {"recent": recent, "goals": focused}
 
 
-def input_body(item, transcribe):
+def input_body(item, transcribe, *, read_voice=None):
     if item["kind"] == "text":
         return item["body"].strip()
     if item["kind"] == "voice" and transcribe is not None and item["media"]:
         return transcribe(item["media"]).strip()
+    if item["kind"] == "voice" and read_voice is not None and item["media"]:
+        return read_voice(item).strip()
     return ""
 
 
@@ -1137,7 +1139,8 @@ def apply_update(db, job, moment, result):
     record_outcome(db, job, moment, "family_update_queued" if created else "update_limit", source=source)
 
 
-def process_job(database, now, message, plan, interpret, transcribe=None, update=None, compose=None, companion=None):
+def process_job(database, now, message, plan, interpret, transcribe=None, update=None, compose=None, companion=None,
+                *, read_voice=None, normalize=None):
     """Claim one due model job, run the callback outside the write transaction, and validate its result."""
     moment = now()
     with database() as db:
@@ -1164,8 +1167,9 @@ def process_job(database, now, message, plan, interpret, transcribe=None, update
             result = update(payload) if update else {"action": "digest"}
         elif not reason:
             item, candidates, history = payload
-            body = input_body(item, transcribe)
+            body = input_body(item, transcribe, read_voice=read_voice)
             language = item["language"]
+            model_text = normalize(body, item["body_language"] or language) if normalize else body
             prior = history.get("recent", [])
             if prior and prior[-1]["speaker"] == "raju" and "?" in prior[-1]["text"]:
                 last_question = prior[-1]["text"]
@@ -1173,9 +1177,9 @@ def process_job(database, now, message, plan, interpret, transcribe=None, update
                 if (len(physical) == 1 and not any(candidate["targeted"] for candidate in candidates)
                         and (KNEE.search(last_question) or walking_focus(last_question))):
                     physical[0]["conversation_focus"] = True
-            decisions = interpret(body, candidates, language) if body and candidates else []
+            decisions = interpret(model_text, candidates, language) if model_text and candidates else []
             fixed_reply = any(candidate["targeted"] and candidate["kind"] in FIXED for candidate in candidates)
-            spoken = compose(body, history, language) if compose and body and not fixed_reply else None
+            spoken = compose(model_text, history, language) if compose and model_text and not fixed_reply else None
             result = (candidates, body, decisions, spoken)
         else:
             result = None

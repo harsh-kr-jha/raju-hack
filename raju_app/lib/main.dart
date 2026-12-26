@@ -8,10 +8,12 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'chat.dart';
 import 'home.dart';
+import 'languages.dart';
 import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ChatLanguage.load();
   if (!demo) await Firebase.initializeApp();
   runApp(MaterialApp(
     title: 'Raju',
@@ -187,6 +189,7 @@ class _RajuState extends State<Raju> {
           const SizedBox(height: 16),
           Text('How will you use Raju?', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 16),
+          const LanguageOverview(),
           Card(child: ListTile(
             leading: const Icon(Icons.family_restroom_outlined),
             title: const Text('Care Taker'),

@@ -262,7 +262,7 @@ def log_run(db, job, outcome, actions=()):
                (job["id"], agent.VERSION, outcome, json.dumps(actions)))
 
 
-def process(database, job, moment, now, message, transcribe, *, decide=None):
+def process(database, job, moment, now, message, transcribe, *, decide=None, read_voice=None, normalize=None):
     """Return False for existing fixed reminders and separately scoped family jobs."""
     if job["kind"] not in ("plan", "inbound"):
         return False
@@ -277,11 +277,16 @@ def process(database, job, moment, now, message, transcribe, *, decide=None):
             if item["kind"] not in ("text", "voice"):
                 return False
     if item:
-        body = goals.input_body(item, transcribe)[:2000]
+        body = goals.input_body(item, transcribe, read_voice=read_voice)[:2000]
         if not body:
             return False
+    model_text = normalize(body, item["body_language"] or item["language"]) if item and normalize else body
     with database() as db:
-        data, token = snapshot(db, job, moment, item=item, body=body, target=target)
+        data, token = snapshot(db, job, moment, item=item, body=model_text, target=target)
+        language = db.execute("SELECT language FROM members WHERE phone=?", (job["phone"],)).fetchone()
+        if not language:
+            return False
+        data["reply_language"] = "Hindi" if language[0] == "hi" else "English"
         reason = review_block(db, job, moment) if not item else None
     decision = {}
     if not reason:
@@ -296,11 +301,12 @@ def process(database, job, moment, now, message, transcribe, *, decide=None):
             return True
         same_memory = memory.settings(db, job["phone"])[1] == token[1]
         same_goals = {row["id"]: row["revision"] for row in current_goals(db, job["phone"])} == token[2]
+        same_language = db.execute("SELECT language FROM members WHERE phone=?", (job["phone"],)).fetchone() == language
         if goals.utc(moment) >= job["expires_at"]:
             goals.clear_inbound(db, job, failed=True)
             goals.record_outcome(db, job, moment, "job_expired", state="expired")
             return True
-        if not same_memory or not same_goals:
+        if not same_memory or not same_goals or not same_language:
             raise StaleCompanionContext
         if item is None:
             apply_review(db, job, moment, message, decision, reason, token)
@@ -308,7 +314,7 @@ def process(database, job, moment, now, message, transcribe, *, decide=None):
         if item["kind"] == "voice":
             db.execute("UPDATE messages SET body=? WHERE id=? AND phone=?", (body, item["id"], job["phone"]))
             family.capture_help(db, job["phone"], item["id"], body, moment)
-        actions, confirmed = apply_changes(db, job, item, body, token, decision, moment)
+        actions, confirmed = apply_changes(db, job, item, model_text, token, decision, moment)
         fresh = token[0] == item["id"] == head(db, job["phone"])
         reply = agent.safe_text(decision.get("reply")) if fresh else None
         if confirmed:

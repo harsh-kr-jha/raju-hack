@@ -9,6 +9,8 @@ import re
 
 import httpx
 
+from raju_languages import BULBUL_LANGUAGES, LANGUAGES
+
 
 API_ROOT = "https://api.sarvam.ai"
 CHAT_MODEL = "sarvam-105b-conversations"
@@ -234,14 +236,30 @@ def classify_lunch(body: str) -> tuple[str, list[str]]:
     return status.replace("_", " "), foods if status == "ate" else []
 
 
-def transcribe(audio: bytes) -> str:
+def translate(body: str, source: str, target: str) -> str:
+    if not body or source == target:
+        return body
+    if len(body) > 2000 or source not in LANGUAGES or target not in LANGUAGES:
+        raise SarvamError("Unsupported translation request.")
+    response = _request("/translate", json={
+        "input": body, "source_language_code": f"{source}-IN",
+        "target_language_code": f"{target}-IN", "model": "sarvam-translate:v1",
+    })
+    translated = response.get("translated_text") if isinstance(response, dict) else None
+    if not isinstance(translated, str) or not translated.strip():
+        raise SarvamError("Sarvam returned an invalid translation.")
+    return translated.strip()
+
+
+def transcribe(audio: bytes, *, language: str = "unknown") -> str:
     if not audio or len(audio) > 3_000_000:
         raise SarvamError("Send a short voice note under 3 MB.")
     response = _request(
         "/speech-to-text",
         timeout=30,
         files={"file": ("voice.m4a", audio, "audio/mp4")},
-        data={"model": "saaras:v4", "language_code": "unknown", "mode": "transcribe"},
+        data={"model": "saaras:v4", "language_code": f"{language}-IN" if language in LANGUAGES else "unknown",
+              "mode": "transcribe"},
     )
     transcript = response.get("transcript") if isinstance(response, dict) else None
     if not isinstance(transcript, str):
@@ -250,6 +268,8 @@ def transcribe(audio: bytes) -> str:
 
 
 def synthesize(body: str, language: str) -> tuple[bytes, str]:
+    if language not in BULBUL_LANGUAGES:
+        raise SarvamError("Bulbul read-aloud is unavailable in this language.")
     if not body.strip() or len(body) > 2500:
         raise SarvamError("Read-aloud text must be between 1 and 2,500 characters.")
     response = _request(
@@ -257,7 +277,7 @@ def synthesize(body: str, language: str) -> tuple[bytes, str]:
         timeout=25,
         json={
             "text": body,
-            "language_code": "hi-IN" if language == "hi" else "en-IN",
+            "language_code": f"{language}-IN",
             "model": "bulbul:v4-flash",
             "output_audio_codec": "mp3",
             "pace": 0.9,

@@ -10,6 +10,7 @@ import 'api.dart';
 import 'care.dart';
 import 'goals.dart';
 import 'family.dart';
+import 'languages.dart';
 import 'theme.dart';
 
 class CareHome extends StatefulWidget {
@@ -191,6 +192,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                     child: const Text('Resolve')),
               ]),
             ])),
+          const LanguageOverview(),
           if (home != null) ...[
             Text(home['name'] as String, style: theme.textTheme.headlineMedium),
             const SizedBox(height: 8),
@@ -326,9 +328,12 @@ class _HomeFormState extends State<HomeForm> {
             validator: (value) => RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(phoneNumber(value!)) ? null : 'Enter a mobile number'),
           const SizedBox(height: 12),
           TextField(controller: relationship, maxLength: 40, decoration: const InputDecoration(labelText: 'Relationship')),
-          DropdownButtonFormField<String>(value: language, decoration: const InputDecoration(labelText: 'Chat language'),
-            items: const [DropdownMenuItem(value: 'hi', child: Text('हिन्दी')), DropdownMenuItem(value: 'en', child: Text('English'))],
-            onChanged: (value) => setState(() => language = value!)),
+          ListTile(contentPadding: EdgeInsets.zero, title: const Text('Chat language'),
+            subtitle: Text(ChatLanguage.forCode(language).label), trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final selected = await showChatLanguages(context, selected: language);
+              if (mounted && selected != null) setState(() => language = selected);
+            }),
         ],
         ListTile(contentPadding: EdgeInsets.zero,
           title: Text(kind == 'Home' ? 'Evening update' : 'Lunch reminder'),

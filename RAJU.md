@@ -59,6 +59,8 @@ RAJU_LIVE_SARVAM=1 bash run_raju_mac.sh
 
 Use fictional notes and replies. [Sarvam Chat Completions V2](https://docs.sarvam.ai/api/token-factory/chat-completions) drafts care routines from caretaker notes and interprets text replies. [Saaras v4](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) transcribes voice. Quick replies are handled locally. Tap the speaker on a Raju message to try [Bulbul v4 Flash](https://docs.sarvam.ai/api-reference/text-to-speech/convert), with Android text-to-speech as the fallback. This mode sends text and audio to Sarvam and can use API credits. The key stays on the server.
 
+The live chat accepts typed and recorded replies in 22 Indian languages and English. Change the parent’s language in **Chat → Settings → Chat language**. [Sarvam Translate](https://docs.sarvam.ai/api-reference/text/translate-text) converts incoming text for processing and localizes chat messages and reminders. Tap **View original** to see the source message. The homepage lists the 11 Bulbul languages and shows where read-aloud needs a compatible Android voice.
+
 To try the fitness companion, create and accept a walking goal with a check-in window. Open **Chat → Settings → Memory** and turn on **Use past chats** if you want Raju to look up older turns. Tell Raju that you enjoy walking with a friend. Later, say you are thinking of going out, then explain that your plans changed. Use a fictional walk report before a scheduled check and see whether the redundant prompt is withdrawn. Settings also shows saved details and lets you forget them. To correct a detail, tell Raju in chat.
 
 The live worker uses Sarvam for conversation and optional check-in decisions. It can search eligible history, inspect progress and use current reports to revise the queue. Medicine reminders still use their approved times. The local demo uses its offline responses when live mode is off.
@@ -66,7 +68,7 @@ The live worker uses Sarvam for conversation and optional check-in decisions. It
 Replay the companion scenarios using the existing fake clock and a stubbed provider.
 
 ```sh
-.venv/bin/python -m unittest test_server test_raju_goals
+.venv/bin/python -m unittest
 ```
 
 See [the fitness companion plan](FITNESS_COMPANION_PLAN.md) for the rest of the pilot and live evaluation design.

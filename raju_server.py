@@ -13,7 +13,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import raju_care as care
 import raju_family as family
@@ -23,6 +23,7 @@ import raju_memory as memory
 import raju_goal_agent as goal_agent
 import raju_goals as goals
 import raju_sarvam as sarvam
+from raju_languages import BULBUL_LANGUAGES, LANGUAGES, conversation_language
 
 LOCAL = os.environ.get("RAJU_LOCAL") == "1"
 LIVE_SARVAM = not LOCAL or os.environ.get("RAJU_LIVE_SARVAM") == "1"
@@ -51,6 +52,11 @@ CREATE TABLE IF NOT EXISTS messages(
     created TEXT NOT NULL, UNIQUE(phone, client_id)
 );
 CREATE INDEX IF NOT EXISTS chat ON messages(phone,id);
+CREATE TABLE IF NOT EXISTS message_translations(
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    language TEXT NOT NULL, body TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(message_id,language)
+);
 CREATE TABLE IF NOT EXISTS devices(token TEXT PRIMARY KEY, phone TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts(
     phone TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
@@ -134,11 +140,15 @@ def summary(db, owner, day):
 
 def message(db, phone, day, sender, body, kind="text", media=None, client_id=None, processing="done",
             *, occurrence_id=None, goal_occurrence_id=None, prompt_target=False):
+    language = db.execute("SELECT language FROM members WHERE phone=?", (phone,)).fetchone()[0]
+    if sender == "raju":
+        language = conversation_language(language)
     return db.execute("""
-        INSERT INTO messages(phone,day,sender,kind,body,media,client_id,processing,created,occurrence_id,goal_occurrence_id,prompt_target)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO messages(phone,day,sender,kind,body,media,client_id,processing,created,occurrence_id,
+                             goal_occurrence_id,prompt_target,body_language)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
     """, (phone, day, sender, kind, body, media, client_id, processing, now().isoformat(), occurrence_id,
-          goal_occurrence_id, prompt_target)).lastrowid
+          goal_occurrence_id, prompt_target, language)).lastrowid
 
 
 def prompt(language):
@@ -186,13 +196,26 @@ def reply_body(reply):
     if reply["kind"] == "photo":
         return ""
     if reply["kind"] == "voice":
-        return sarvam.transcribe(reply["media"]) if sarvam_enabled() else ""
+        return transcribe_reply(reply) if sarvam_enabled() else ""
     return reply["body"]
+
+
+def transcribe_reply(item):
+    language = item["body_language"] or item["language"]
+    return sarvam.transcribe(item["media"], language=language if language not in ("hi", "en") else "unknown")
+
+
+def model_body(body, language):
+    if (not sarvam_enabled() or language in ("en", "hi") or not body
+            or body.casefold() in {"done", "not yet", "skipped", "skipped lunch"}):
+        return body
+    return sarvam.translate(body[:2000], language, "en")
 
 
 def determine(reply, occurrence=None, *, body=None):
     if body is None:
         body = reply_body(reply)
+    body = model_body(body, reply["body_language"] or reply["language"])
     if not body:
         return "unclear", []
     if occurrence:
@@ -406,20 +429,63 @@ def model_worker(stop):
         return goal_agent.propose_family_update(context, live=sarvam_enabled())
 
     def compose(body, context, language):
-        return conversation.reply(body, context, language, live=sarvam_enabled())
+        return conversation.reply(body, context, conversation_language(language), live=sarvam_enabled())
 
     def run_companion(job, moment):
-        return companion.process(database, job, moment, now, message, sarvam.transcribe)
+        return companion.process(database, job, moment, now, message, None,
+                                 read_voice=transcribe_reply, normalize=model_body)
 
     while not stop.is_set():
         try:
             process_reply()
             goals.process_job(database, now, message, plan, interpret,
-                              transcribe=sarvam.transcribe if sarvam_enabled() else None, update=update, compose=compose,
+                              read_voice=transcribe_reply if sarvam_enabled() else None, normalize=model_body,
+                              update=update, compose=compose,
                               companion=run_companion if sarvam_enabled() else None)
         except Exception as error:
             print("Raju model worker:", type(error).__name__, flush=True)
         stop.wait(3)
+
+
+def translate_next_message():
+    if not sarvam_enabled():
+        return False
+    with database() as db:
+        item = db.execute("""
+            SELECT r.id,r.phone,r.body,r.body_language,m.language,coalesce(t.attempts,0) AS attempts
+            FROM messages r JOIN members m ON m.phone=r.phone
+            LEFT JOIN message_translations t ON t.message_id=r.id AND t.language=m.language
+            WHERE m.state='active' AND r.sender='raju' AND r.kind='text' AND r.body!=''
+              AND r.body_language!=m.language AND t.body IS NULL
+              AND coalesce(t.retry_at,0)<=? ORDER BY r.id DESC LIMIT 1
+        """, (now().timestamp(),)).fetchone()
+    if not item:
+        return False
+    try:
+        body = sarvam.translate(item["body"], item["body_language"], item["language"])
+    except sarvam.SarvamError as error:
+        print("Sarvam message translation unavailable:", error, flush=True)
+        body = None
+    attempts = min(item["attempts"] + 1, 3)
+    retry_delay = (30, 60, 900)[attempts - 1]
+    with database() as db:
+        db.execute("""
+            INSERT INTO message_translations(message_id,language,body,attempts,retry_at)
+            SELECT id,?,?,?,? FROM messages WHERE id=? AND phone=? AND body=? AND body_language=?
+            ON CONFLICT(message_id,language) DO UPDATE SET body=excluded.body,
+                attempts=excluded.attempts,retry_at=excluded.retry_at
+        """, (item["language"], body, attempts, now().timestamp() + retry_delay,
+              item["id"], item["phone"], item["body"], item["body_language"]))
+    return True
+
+
+def translation_worker(stop):
+    while not stop.is_set():
+        try:
+            translate_next_message()
+        except sqlite3.Error as error:
+            print("Raju translation worker:", type(error).__name__, flush=True)
+        stop.wait(2)
 
 
 @asynccontextmanager
@@ -448,8 +514,15 @@ async def lifespan(_app):
         columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
         if "goal_occurrence_id" not in columns:
             db.execute("ALTER TABLE messages ADD COLUMN goal_occurrence_id INTEGER")
+        if "body_language" not in columns:
+            db.execute("ALTER TABLE messages ADD COLUMN body_language TEXT")
+            db.execute("""UPDATE messages SET body_language=COALESCE(
+                (SELECT language FROM members WHERE members.phone=messages.phone), 'en')""")
+        if "language" not in {row["name"] for row in db.execute("PRAGMA table_info(message_audio)")}:
+            db.execute("ALTER TABLE message_audio ADD COLUMN language TEXT")
     stop = threading.Event()
-    threads = [threading.Thread(target=target, args=(stop,), daemon=True) for target in (worker, model_worker, family_worker, safety_worker, urgent_worker)]
+    threads = [threading.Thread(target=target, args=(stop,), daemon=True) for target in
+               (worker, model_worker, translation_worker, family_worker, safety_worker, urgent_worker)]
     for thread in threads:
         thread.start()
     try:
@@ -480,11 +553,21 @@ class ScheduleInput(BaseModel):
     paused: bool = False
 
 
-class InviteInput(ScheduleInput):
+class LanguageInput(BaseModel):
+    language: str = "hi"
+
+    @field_validator("language")
+    @classmethod
+    def supported_language(cls, value):
+        if value not in LANGUAGES:
+            raise ValueError("Choose a supported chat language.")
+        return value
+
+
+class InviteInput(ScheduleInput, LanguageInput):
     phone: str
     name: str = Field(min_length=1, max_length=80)
     relationship: str = Field(default="", max_length=40)
-    language: Literal["hi", "en"] = "hi"
 
 
 class ConsentInput(BaseModel):
@@ -506,6 +589,19 @@ class ChatInput(BaseModel):
 
 class DeviceInput(BaseModel):
     token: str = Field(min_length=10, max_length=512)
+
+
+@app.put("/me/language")
+def change_language(data: LanguageInput, phone=Depends(identity)):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("""SELECT 1 FROM messages WHERE phone=? AND sender='you'
+                         AND processing IN ('pending','agent_pending') LIMIT 1""", (phone,)).fetchone():
+            raise HTTPException(409, "Wait for Raju to finish processing your reply.")
+        if not db.execute("UPDATE members SET language=? WHERE phone=? AND state='active'",
+                          (data.language, phone)).rowcount:
+            raise HTTPException(404, "No active invitation or Home.")
+    return {"language": data.language}
 
 
 @app.get("/me")
@@ -659,19 +755,27 @@ def reply_targets(db, phone, moment, limit=100):
 @app.get("/chat")
 def chat(after: int = 0, phone=Depends(identity)):
     with database() as db:
-        member(db, phone)
-        columns = "id,day,sender,kind,body,created,processing,occurrence_id,goal_occurrence_id,prompt_target"
+        language = member(db, phone)["language"]
+        columns = ("r.id,r.day,r.sender,r.kind,r.body,r.created,r.processing,r.occurrence_id,"
+                   "r.goal_occurrence_id,r.prompt_target,r.body_language,t.body AS translation,t.attempts")
+        messages_query = f"""SELECT {columns} FROM messages r LEFT JOIN message_translations t
+                             ON t.message_id=r.id AND t.language=? WHERE r.phone=?"""
         if after:
-            rows = db.execute(f"""
-                SELECT {columns} FROM messages WHERE phone=? AND id>? ORDER BY id LIMIT 100
-            """, (phone, after))
+            rows = db.execute(f"{messages_query} AND r.id>? ORDER BY r.id LIMIT 100", (language, phone, after))
         else:
-            rows = db.execute(f"""
-                SELECT * FROM (
-                    SELECT {columns} FROM messages WHERE phone=? ORDER BY id DESC LIMIT 100
-                ) ORDER BY id
-            """, (phone,))
-        messages = [dict(row, prompt_target=bool(row["prompt_target"])) for row in rows]
+            rows = db.execute(f"SELECT * FROM ({messages_query} ORDER BY r.id DESC LIMIT 100) ORDER BY id",
+                              (language, phone))
+        messages = []
+        for row in rows:
+            item = dict(row, prompt_target=bool(row["prompt_target"]))
+            translation = item.pop("translation")
+            attempts = item.pop("attempts") or 0
+            if item["sender"] == "raju" and item["body_language"] != language:
+                if translation:
+                    item.update(original_body=item["body"], body=translation, body_language=language)
+                else:
+                    item["translation_pending"] = sarvam_enabled() and attempts < 3
+            messages.append(item)
         return {"messages": messages, "reply_targets": reply_targets(db, phone, now())}
 
 
@@ -759,31 +863,41 @@ def send(data: ChatInput, phone=Depends(identity)):
 def read_aloud(message_id: int, phone=Depends(identity)):
     with AUDIO_LOCKS[message_id % len(AUDIO_LOCKS)]:
         with database() as db:
-            parent = member(db, phone)
+            language = member(db, phone)["language"]
             item = db.execute("""
-                SELECT body,created FROM messages WHERE id=? AND phone=? AND sender='raju' AND kind='text'
-            """, (message_id, phone)).fetchone()
+                SELECT r.body,r.body_language,r.created,t.body AS translation
+                FROM messages r LEFT JOIN message_translations t ON t.message_id=r.id AND t.language=?
+                WHERE r.id=? AND r.phone=? AND r.sender='raju' AND r.kind='text'
+            """, (language, message_id, phone)).fetchone()
             if not item:
                 raise HTTPException(404, "Message unavailable.")
-            cached = db.execute("SELECT bytes,content_type FROM message_audio WHERE message_id=?",
-                                (message_id,)).fetchone()
+            if language not in BULBUL_LANGUAGES:
+                raise HTTPException(503, "Server read-aloud is unavailable in this language.")
+            body = item["body"] if item["body_language"] == language else item["translation"]
+            if not body:
+                raise HTTPException(503, "Message translation unavailable.")
+            cached = db.execute("SELECT bytes,content_type FROM message_audio WHERE message_id=? AND language=?",
+                                (message_id, language)).fetchone()
         if cached:
             return Response(cached["bytes"], media_type=cached["content_type"], headers={"Cache-Control": "no-store"})
         if not sarvam_enabled():
             raise HTTPException(503, "Raju's server voice is unavailable.")
         try:
-            audio, content_type = sarvam.synthesize(item["body"], parent["language"])
+            audio, content_type = sarvam.synthesize(body, language)
         except sarvam.SarvamError as error:
             print("Sarvam read-aloud unavailable:", error, flush=True)
             raise HTTPException(503, "Raju's server voice is unavailable.") from None
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
-            member(db, phone)
+            if member(db, phone)["language"] != language:
+                raise HTTPException(409, "Chat language changed. Try playback again.")
             exists = db.execute("SELECT 1 FROM messages WHERE id=? AND phone=? AND sender='raju' AND created=?",
                                 (message_id, phone, item["created"])).fetchone()
             if not exists:
                 raise HTTPException(404, "Message unavailable.")
-            db.execute("INSERT INTO message_audio VALUES(?,?,?,?)",
-                       (message_id, audio, content_type, now().isoformat()))
+            db.execute("""INSERT INTO message_audio(message_id,bytes,content_type,created,language) VALUES(?,?,?,?,?)
+                       ON CONFLICT(message_id) DO UPDATE SET bytes=excluded.bytes,content_type=excluded.content_type,
+                           created=excluded.created,language=excluded.language""",
+                       (message_id, audio, content_type, now().isoformat(), language))
             db.execute("DELETE FROM message_audio WHERE created<?", ((now() - timedelta(days=7)).isoformat(),))
         return Response(audio, media_type=content_type, headers={"Cache-Control": "no-store"})

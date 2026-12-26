@@ -4,6 +4,8 @@ Raju helps families check in with an older parent between calls. A parent can he
 
 [Watch the Raju demo on YouTube](https://youtube.com/shorts/zoEj6ErvHGc)
 
+**Type or speak in 23 languages with live Sarvam**, including Maithili, Santali, Kashmiri, Tamil, and English. Raju translates chat and check-ins into the parent’s chosen language. Bulbul reads them aloud in 11 languages. Other languages can use read-aloud when a compatible Android voice is installed.
+
 ## Try the Android demo
 
 Install Python 3.11 or newer, Flutter, and Android Studio. Start an Android emulator. From the repository root, set up and start the local API:
@@ -38,10 +40,13 @@ RAJU_LOCAL=1 RAJU_LIVE_SARVAM=1 .venv/bin/python -m uvicorn raju_server:app --ho
 
 Open a fresh Raju message, tap the speaker, then use **Speak** to record and send a reply. For an Android emulator, enable host microphone input under **Extended controls → Microphone**.
 
+Pick a language when inviting a parent, or change it under **Chat → Settings → Chat language**. Try Maithili for translated chat and voice input, or Tamil for Bulbul playback as well. The **Chat languages** list on the homepage shows read-aloud availability by language. App menus are in English or Hindi. The offline demo supports the original English and Hindi flows.
+
 | Sarvam product | Where it fits |
 | --- | --- |
-| Bulbul v4 Flash (`bulbul:v4-flash`) | Converts the chat message to Hindi or English MP3 audio so the parent can hear it. Android speech is available as a fallback. |
-| Saaras v4 (`saaras:v4`) | Transcribes the parent’s recorded voice reply so Raju can process it. |
+| Bulbul v4 Flash (`bulbul:v4-flash`) | Generates MP3 playback in Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu. |
+| Saaras v4 (`saaras:v4`) | Transcribes the parent’s recorded voice reply in any of the 23 supported languages. |
+| Sarvam Translate (`sarvam-translate:v1`) | Translates parent replies for processing and translates Raju’s messages and reminders into the selected language. The original remains available in chat. |
 | Sarvam 105B (`sarvam-105b-conversations`) | Interprets replies, handles conversation, and drafts care routines for review. |
 
 The [Sarvam integration](raju_sarvam.py) runs on the Python server and reads the provider key there.
