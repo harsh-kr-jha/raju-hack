@@ -4,11 +4,10 @@ Raju is an Android Flutter app with a Python API and one SQLite database. The de
 
 ## Demo on Mac
 
-Install Flutter and Android Studio, set up an Android emulator and run `flutter doctor`. Generate the Android wrapper once and install the app dependencies.
+Install Flutter and Android Studio, set up an Android emulator and run `flutter doctor`. The repository includes the Android wrapper. If you are working from a copy without `raju_app/android`, run `python3 raju_app/setup_android.py` once. Install the app dependencies in `raju_app`.
 
 ```sh
 cd raju_app
-python3 setup_android.py
 flutter pub get
 ```
 
@@ -32,12 +31,22 @@ flutter run --dart-define=RAJU_DEMO=true
 
 The emulator uses `10.0.2.2:8000` to reach the Mac. For a USB connected phone, use `adb reverse tcp:8000 tcp:8000` and `--dart-define=RAJU_API=http://127.0.0.1:8000`. Keep demo mode bound to loopback and use fictional data. The demo accepts only its four fixed identities and uses a separate database. Once your emulator is running, `bash run_raju_mac.sh` starts the local server and opens the app.
 
+### Try the care goals agent
+
+1. As **Care Taker**, open a parent’s **Care goals** and tap **Add a goal**. Describe a fictional situation and review Raju’s suggestions. For an adaptive goal you can accept or edit the suggested window and question limit. For a fixed reminder, confirm the instructions, their source and the time before sending for approval. For a live demo, choose a window that starts soon.
+2. As **Care Receiver**, open **Care goals** and accept the goal. Choose whether to share its status. In chat, use **Just tell Raju** and report a fictional meal before the window starts. The agent can save the report early and skip the scheduled question.
+3. Try a medicine or supplement goal with fictional approved instructions, their source, and a fixed time. The reminder runs at the approved time with the scheduler even when Sarvam is unavailable. You can answer the confirmation by text or voice.
+4. Add a physical wellbeing, mood, or unexpected changes goal. The parent decides which statuses the Care Taker can see. In the Care Taker’s Home, **Shared goal updates** shows the current goal results and questions to ask on the next call where available.
+5. Test a goal pause, a sharing change, and a restart. Pausing or declining invalidates queued actions. **Call my family** opens the Android dialer for a parent-initiated call. A shared wellbeing goal approved for important updates can also include an explicit request for family contact.
+
+For the scheduler, data model and policy boundaries, see [the care agent architecture](AGENT_ARCHITECTURE.md).
+
 ### Try a care routine
 
 1. As **Care Taker**, open a parent's **Care plan** and add a condition with a fictional care instruction, such as “Remind Mum to check her diary and ask if she did it.” Repeat to add a second condition.
-2. Review the routine. Choose one or more daily times in IST and optionally one follow-up, then send it for the parent's approval. For a quick demo, choose a time a few minutes ahead. The offline demo provides blank drafts for you to fill.
+2. Review the routine. In live mode, Sarvam suggests a reminder, a reminder with a confirmation question, or a confirmation with one follow-up. Choose one or more daily times in IST, edit the suggestion, and send it for the parent's approval. For a quick demo, choose a time a few minutes ahead. The offline demo provides blank drafts for you to fill.
 3. Switch to **Care Receiver** and open **Care routines** from chat. Accept the routine before the scheduled time. Enable summary sharing if you want the result to appear on the caretaker side.
-4. When the question appears, select it before replying. Use **Done**, **Not yet**, or **Skipped**, or send a text or voice reply. A scheduled follow-up asks for confirmation again if the answer is still outstanding.
+4. When a single question is open, use a quick answer, type and send with the keyboard, or tap **Speak** to record and send. If several questions are open, choose which one to answer. A scheduled follow-up asks for confirmation again if the answer is still outstanding.
 5. Return to the caretaker Home to see the shared result. An active routine can be paused. Editing its message or schedule sends the revised version back to the parent for approval.
 
 ### Try live Sarvam on the emulator
@@ -49,6 +58,20 @@ RAJU_LIVE_SARVAM=1 bash run_raju_mac.sh
 ```
 
 Use fictional notes and replies. [Sarvam Chat Completions V2](https://docs.sarvam.ai/api/token-factory/chat-completions) drafts care routines from caretaker notes and interprets text replies. [Saaras v4](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) transcribes voice. Quick replies are handled locally. Tap the speaker on a Raju message to try [Bulbul v4 Flash](https://docs.sarvam.ai/api-reference/text-to-speech/convert), with Android text-to-speech as the fallback. This mode sends text and audio to Sarvam and can use API credits. The key stays on the server.
+
+To try the fitness companion, create and accept a walking goal with a check-in window. Open **Chat → Settings → Memory** and turn on **Use past chats** if you want Raju to look up older turns. Tell Raju that you enjoy walking with a friend. Later, say you are thinking of going out, then explain that your plans changed. Use a fictional walk report before a scheduled check and see whether the redundant prompt is withdrawn. Settings also shows saved details and lets you forget them. To correct a detail, tell Raju in chat.
+
+The live worker uses Sarvam for conversation and optional check-in decisions. It can search eligible history, inspect progress and use current reports to revise the queue. Medicine reminders still use their approved times. The local demo uses its offline responses when live mode is off.
+
+Replay the companion scenarios using the existing fake clock and a stubbed provider.
+
+```sh
+.venv/bin/python -m unittest test_server test_raju_goals
+```
+
+See [the fitness companion plan](FITNESS_COMPANION_PLAN.md) for the rest of the pilot and live evaluation design.
+
+For a microphone check on Medium Phone, open the emulator’s **Extended controls → Microphone** and enable **Virtual microphone uses host audio input**. Allow the emulator to use the microphone in macOS when prompted, and allow microphone access for Raju in Android. Record a short note and play back the preview before sending. If the preview is quiet, check the host input and Android media volume. If it sounds clear and no transcript appears, confirm the demo is running with live Sarvam. [Android Emulator microphone setup](https://developer.android.com/studio/run/emulator-extended-controls#microphone)
 
 ## Prepare the family build
 
