@@ -25,9 +25,9 @@ flutter run --dart-define=RAJU_DEMO=true
 ```
 
 1. Choose **Care Taker** and use `+15550100101`. Create a Home and add a parent with `+15550100102`. Choose the current India time for lunch and an evening update a couple of minutes later.
-2. Sign out, then choose **Care Receiver** and use `+15550100102`. Accept the invitation and enable reminders and sharing.
+2. Sign out, then choose **Care Receiver** and use `+15550100102`. Choose **Join and share** or **Join with chat private**. The app remembers either answer when you sign in again.
 3. The lunch prompt appears in chat at the next scheduler pass. Send “I ate dal and rice” or “मैंने दाल चावल खाया”. The demo recognizes these phrases and the quick replies without calling Sarvam.
-4. Return to the caretaker account to see today's shared result. The evening update appears once its scheduled time passes. Use `+15550100103` for a second parent and `+15550100104` for a separate Home.
+4. Return to the caretaker account to see today's shared result. If the parent opted in, choose **Read shared chat** in that parent's menu to see their chat and open photos and voice notes sent while sharing was on. The evening update appears once its scheduled time passes. Use `+15550100103` for a second parent and `+15550100104` for a separate Home.
 
 The emulator uses `10.0.2.2:8000` to reach the Mac. For a USB connected phone, use `adb reverse tcp:8000 tcp:8000` and `--dart-define=RAJU_API=http://127.0.0.1:8000`. Keep demo mode bound to loopback and use fictional data. The demo accepts only its four fixed identities and uses a separate database. Once your emulator is running, `bash run_raju_mac.sh` starts the local server and opens the app.
 
@@ -77,6 +77,8 @@ For a microphone check on Medium Phone, open the emulator’s **Extended control
 
 ## Prepare the family build
 
+For the public HTTPS API and a signed APK, see [Deploy Raju on AWS and install it on Android](DEPLOY_RAJU.md).
+
 1. Register Android app `in.raju.raju` in Firebase. Put its `google-services.json` in `raju_app/android/app/`. Enable Phone sign-in and allow India in the SMS regions. Add the SHA-1 and SHA-256 fingerprints of the APK signing certificate. Use Firebase's fictional test numbers before sending real SMS. See [Firebase Phone Auth](https://firebase.google.com/docs/auth/flutter/phone-auth).
 2. Run the API behind HTTPS on a host with persistent storage. Set `GOOGLE_APPLICATION_CREDENTIALS` to a service account file on that host, `RAJU_DB` to the database path and `SARVAM_API_KEY` in the environment or the existing local `.env`. Run Uvicorn with one worker and leave `RAJU_LOCAL` unset. Enable FCM for the Firebase project. Configure the HTTPS proxy to accept a request body of up to 4 MiB. The app sends a compressed photo or a voice note capped at 25 seconds.
 3. Create and back up a release signing key. Add `storeFile` (absolute path), `storePassword`, `keyAlias` and `keyPassword` to `raju_app/android/key.properties`. See [Flutter's Android signing instructions](https://docs.flutter.dev/deployment/android#sign-the-app).
@@ -90,6 +92,10 @@ flutter build apk --release --dart-define=RAJU_API=https://YOUR-RAJU-HOST
 The APK is at `raju_app/build/app/outputs/flutter-apk/app-release.apk`. Install it on the caretaker's phone. **Share Raju** shares that build from the app. You can also host the APK and pass `--dart-define=RAJU_APK_URL=https://YOUR-DOWNLOAD-LINK` to display a download-link action. Phones may need permission to install from the app used to open the file. Use the same package name and signing key for future updates.
 
 Use two physical Android phones to check sideloaded sign-in, notification delivery, microphone permissions, voice playback, photo selection and signing an upgrade. Each family member can decline sharing, stop reminders, or leave. Leaving deletes that member's chat and meal entries. Keep service credentials and the signing key outside the APK and repository.
+
+The first successful SMS verification creates the Firebase account. After adding a parent by phone, use **Share invitation** in that parent's menu. The parent signs in with the same number and sees the Home name and the recipient's phone number before choosing what to share.
+
+Raju saves the answer for the active Home membership. Parents can update full chat access and conversation summaries under **Chat → Settings → Family sharing**, and meal sharing in **Settings**. Raju retains a copy of photos and voice notes sent while full chat sharing is on. Turning off full chat sharing removes the caretaker's access and deletes those attachment copies. Raju cannot restore attachments from before sharing was enabled.
 
 ## Pilot behavior
 
