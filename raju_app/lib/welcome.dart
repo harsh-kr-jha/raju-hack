@@ -61,7 +61,7 @@ class WelcomePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 22),
                   Text(
-                    'Stay close,\neven from afar.',
+                    'Hi, I’m Raju.',
                     style: theme.textTheme.displaySmall?.copyWith(
                       color: const Color(0xff192f32),
                       fontSize: 39,
@@ -71,28 +71,28 @@ class WelcomePage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 9),
-                  Text('Everyday reminders and check-ins for your family.',
+                  Text('Your AI companion for meals, walks, and how you’re feeling.',
                     style: theme.textTheme.bodyLarge?.copyWith(color: const Color(0xff485c5b))),
                   const SizedBox(height: 20),
                   _RoleCard(
                     icon: Icons.favorite_border_rounded,
                     tint: const Color(0xfff9dfd4),
-                    title: 'Care Taker',
-                    subtitle: 'Set up check-ins for a parent',
+                    title: 'For my parent',
+                    subtitle: 'I’ll check in and share the updates they choose.',
                     onTap: busy ? null : onCaretaker,
                   ),
                   const SizedBox(height: 10),
                   _RoleCard(
                     icon: Icons.chat_bubble_outline_rounded,
                     tint: const Color(0xffd8ece7),
-                    title: 'Care Receiver',
-                    subtitle: 'Get reminders and chat with Raju',
+                    title: 'For me',
+                    subtitle: 'Chat with me anytime about your day and your health.',
                     onTap: busy ? null : onReceiver,
                   ),
                   const SizedBox(height: 4),
                   Center(child: TextButton(
                     onPressed: busy ? null : onReceiver,
-                    child: const Text('मुझे रिमाइंडर चाहिए', locale: Locale('hi')),
+                    child: const Text('राजू से बात करें', locale: Locale('hi')),
                   )),
                   if (busy) const LinearProgressIndicator(),
                   if (problem != null)

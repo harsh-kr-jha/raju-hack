@@ -99,8 +99,8 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final apk = await File(source).copy('${cache.path}/Raju.apk');
     await Share.shareXFiles([XFile(apk.path, mimeType: 'application/vnd.android.package-archive')],
       text: parent == null
-        ? 'Install Raju, choose Care Receiver and sign in with your mobile number.'
-        : 'I invited you to Raju. Install it, choose Care Receiver and sign in with ${parent['phone']}.');
+        ? 'Meet Raju, an AI companion you can chat with anytime. Install Raju, choose For me, and sign in with your mobile number.'
+        : 'I invited you to Raju, an AI companion you can chat with anytime. Install Raju, choose For me, and sign in with ${parent['phone']}.');
   }
 
   Future<void> openCare(Json entry) async {
@@ -199,7 +199,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                 Text('Create your family home', style: theme.textTheme.headlineSmall?.copyWith(
                   color: rajuTeal, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                const Text('Invite a parent and set up their first check-in.'),
+                const Text('Invite your parent. I’ll check in about their day and pass along what they choose to share.'),
                 const SizedBox(height: 18),
                 FilledButton.icon(
                   onPressed: busy ? null : () => edit('Home'),
@@ -216,7 +216,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                   Text(home['name'] as String, style: theme.textTheme.headlineMedium?.copyWith(
                     color: rajuTeal, fontWeight: FontWeight.w800, letterSpacing: -.6)),
                   const SizedBox(height: 6),
-                  Text('Evening update at ${home['digest']} IST'),
+                  Text('Evening updates at ${home['digest']} IST'),
                 ])),
                 IconButton(tooltip: 'Edit Home', onPressed: busy ? null : () => edit('Home', home),
                   icon: const Icon(Icons.edit_outlined)),
@@ -227,7 +227,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             if (members.isEmpty) const Padding(
               padding: EdgeInsets.only(bottom: 12),
-              child: Text('Add a parent to set up their care plan.'),
+              child: Text('Add a parent so I can start checking in.'),
             ),
             for (final entry in members.cast<Json>())
               Card(child: ListTile(
@@ -282,7 +282,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
             ],
             if (care.isNotEmpty || today.isNotEmpty || digest.isNotEmpty) ...[
               const SizedBox(height: 20),
-              Text('Shared updates', style: theme.textTheme.titleLarge),
+              Text('What they’ve shared', style: theme.textTheme.titleLarge),
               const SizedBox(height: 8),
             ],
             if (care.isNotEmpty)

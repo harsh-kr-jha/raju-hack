@@ -116,7 +116,7 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
           height: 1.12, fontWeight: FontWeight.w800, letterSpacing: -1.2)),
         if (data?['enabled'] == false)
           const Padding(padding: EdgeInsets.only(top: 14),
-            child: Text('Ask the parent to turn on Detailed summaries in Chat summaries and urgent alerts.')),
+            child: Text('Your parent can choose to share updates in Family sharing.')),
         if (data?['enabled'] == true) ...[
           const SizedBox(height: 9),
           Wrap(spacing: 6, children: [
@@ -151,7 +151,7 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
               shape: const Border(),
               collapsedShape: const Border(),
               leading: const Icon(Icons.history_rounded),
-              title: const Text('Conversation timeline', style: TextStyle(fontWeight: FontWeight.w700)),
+              title: const Text('What they’ve shared', style: TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text('${report?['total_events'] ?? 0} shared observations'),
               childrenPadding: const EdgeInsets.fromLTRB(15, 0, 15, 12),
               children: [

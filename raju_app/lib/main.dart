@@ -210,18 +210,21 @@ class _RajuState extends State<Raju> {
               if (accept && reminders) await notifications();
             }), onSignOut: () => run(signOut))
           else ...[
-            const Text('Ask your family to check the number they added.'),
-            FilledButton(onPressed: busy ? null : () => run(load), child: const Text('Check again')),
+            const Text('Ask your family to invite this number so we can start chatting.'),
+            FilledButton(onPressed: busy ? null : () => run(load), child: const Text('Check for invite')),
             TextButton(onPressed: () => run(signOut), child: const Text('Sign out')),
           ]
         else ...[
-          Text(role == 'receiver' ? 'Your mobile number · मोबाइल नंबर' : 'Your mobile number'),
+          Text(role == 'receiver' ? 'Let’s get to know each other' : 'Let’s help your parent',
+            style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
           TextField(controller: phone, keyboardType: TextInputType.phone,
-            enabled: verification == null, decoration: InputDecoration(hintText: demo ? '+15550100102' : '+91')),
+            enabled: verification == null, decoration: InputDecoration(
+              labelText: role == 'receiver' ? 'Mobile number · मोबाइल नंबर' : 'Your mobile number',
+              hintText: demo ? '+15550100102' : '+91')),
           const SizedBox(height: 12),
           if (!demo)
-            const Text('Use your phone number to sign up or sign in. Raju sends it to Google for SMS verification and abuse prevention.'),
+            const Text('Google uses your number to send a sign-in code and prevent abuse.'),
           if (verification != null)
             TextField(controller: code, keyboardType: TextInputType.number,
               autofillHints: const [AutofillHints.oneTimeCode],
@@ -278,11 +281,11 @@ class _JoinHomeState extends State<JoinHome> {
       const SizedBox(height: 12),
       Text(hindi
         ? 'अगर आप अनुमति दें, तो वे आपकी चैट, खाने और बातचीत के सारांश, और अब से भेजी गई फ़ोटो और आवाज़ के संदेश देख सकेंगे। आप बाद में सेटिंग्स में इसे बदल सकते हैं।'
-        : 'If you choose to share, they can read your chat and meal and conversation summaries, and see photos and listen to voice notes you send from now on. You can change sharing in Settings.'),
+        : 'If you agree, they can read our chats and summaries, and open photos or voice notes you send from now on. You can change this in Settings.'),
       const SizedBox(height: 12),
       Text(hindi
         ? 'राजू आपके जवाब दर्ज करता है। जवाब समझने और साझा सारांश बनाने के लिए राजू Sarvam का इस्तेमाल कर सकता है।'
-        : 'Raju stores your replies and may use Sarvam to understand them and generate shared summaries.'),
+        : 'I keep our messages and may use Sarvam to understand them and write shared summaries.'),
       if (invited)
         SwitchListTile(title: Text(hindi ? 'दोपहर का रिमाइंडर' : 'Lunch reminders'),
           subtitle: Text('${widget.member['lunch']} IST'), value: reminders,

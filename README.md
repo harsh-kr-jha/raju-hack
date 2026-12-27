@@ -1,6 +1,8 @@
 # Raju
 
-Raju helps families check in with an older parent between calls. A parent can hear a reminder, answer by voice, and choose which updates their caretaker sees.
+Raju is a friendly AI companion for your parent. Ask what to cook, talk about a walk or how you feel, or ask for a short note to bring to the doctor.
+
+With memory on, Raju can draw on past chats. Family members see the updates their parent chooses to share.
 
 [Watch the Raju demo on YouTube](https://youtube.com/shorts/zoEj6ErvHGc)
 
@@ -24,8 +26,8 @@ flutter pub get
 flutter run --dart-define=RAJU_DEMO=true
 ```
 
-1. Sign in as **Care Taker** with `+15550100101`, create a Home, and invite `+15550100102`. Set lunch to the next minute in India Standard Time and select Hindi or English.
-2. Sign out and sign in as **Care Receiver** with `+15550100102`. Accept the invitation and enable reminders and sharing.
+1. Sign in as **For my parent** with `+15550100101`, create a Home, and invite `+15550100102`. Set lunch to the next minute in India Standard Time and select Hindi or English.
+2. Sign out and sign in as **For me** with `+15550100102`. Accept the invitation and enable reminders and sharing.
 3. When the lunch message appears in chat, tap its speaker icon. Type “मैंने दाल चावल खाया” or “I ate dal and rice.” Sign back in as the caretaker to see the shared meal result.
 
 This local flow uses fictional accounts and works without Firebase or a Sarvam key. Android handles read-aloud in offline mode. Use fictional data in both demo modes.

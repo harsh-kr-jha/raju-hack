@@ -710,7 +710,10 @@ def consent(data: ConsentInput, phone=Depends(identity)):
                     moment = now()
                     family.enable_detailed_sharing(db, phone, moment)
             if row["state"] == "invited":
-                message(db, phone, None, "raju", "नमस्ते! मैं राजू हूँ।" if row["language"] == "hi" else "Hi, I'm Raju.")
+                greeting = ("नमस्ते, मैं राजू हूँ। अपने दिन के बारे में मुझसे कभी भी बात करें।"
+                            if row["language"] == "hi" else
+                            "Hi, I’m Raju. I’m here whenever you want to talk about your day.")
+                message(db, phone, None, "raju", greeting)
     return {"ok": True}
 
 

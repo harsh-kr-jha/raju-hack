@@ -24,8 +24,8 @@ In the app terminal, boot the emulator and run the demo.
 flutter run --dart-define=RAJU_DEMO=true
 ```
 
-1. Choose **Care Taker** and use `+15550100101`. Create a Home and add a parent with `+15550100102`. Choose the current India time for lunch and an evening update a couple of minutes later.
-2. Sign out, then choose **Care Receiver** and use `+15550100102`. Choose **Join and share** or **Join with chat private**. The app remembers either answer when you sign in again.
+1. Choose **For my parent** and use `+15550100101`. Create a Home and add a parent with `+15550100102`. Choose the current India time for lunch and an evening update a couple of minutes later.
+2. Sign out, then choose **For me** and use `+15550100102`. Choose **Join and share** or **Join with chat private**. The app remembers either answer when you sign in again.
 3. The lunch prompt appears in chat at the next scheduler pass. Send “I ate dal and rice” or “मैंने दाल चावल खाया”. The demo recognizes these phrases and the quick replies without calling Sarvam.
 4. Return to the caretaker account to see today's shared result. If the parent opted in, choose **Read shared chat** in that parent's menu to see their chat and open photos and voice notes sent while sharing was on. The evening update appears once its scheduled time passes. Use `+15550100103` for a second parent and `+15550100104` for a separate Home.
 
@@ -33,19 +33,19 @@ The emulator uses `10.0.2.2:8000` to reach the Mac. For a USB connected phone, u
 
 ### Try the care goals agent
 
-1. As **Care Taker**, open a parent’s **Care goals** and tap **Add a goal**. Describe a fictional situation and review Raju’s suggestions. For an adaptive goal you can accept or edit the suggested window and question limit. For a fixed reminder, confirm the instructions, their source and the time before sending for approval. For a live demo, choose a window that starts soon.
-2. As **Care Receiver**, open **Care goals** and accept the goal. Choose whether to share its status. In chat, use **Just tell Raju** and report a fictional meal before the window starts. The agent can save the report early and skip the scheduled question.
+1. As **For my parent**, open a parent’s **Care goals** and tap **Add a goal**. Describe a fictional situation and review Raju’s suggestions. For an adaptive goal you can accept or edit the suggested window and question limit. For a fixed reminder, confirm the instructions, their source and the time before sending for approval. For a live demo, choose a window that starts soon.
+2. As **For me**, open **Care goals** and accept the goal. Choose whether to share its status. In chat, use **Chat with Raju** and report a fictional meal before the window starts. The agent can save the report early and skip the scheduled question.
 3. Try a medicine or supplement goal with fictional approved instructions, their source, and a fixed time. The reminder runs at the approved time with the scheduler even when Sarvam is unavailable. You can answer the confirmation by text or voice.
-4. Add a physical wellbeing, mood, or unexpected changes goal. The parent decides which statuses the Care Taker can see. In the Care Taker’s Home, **Shared goal updates** shows the current goal results and questions to ask on the next call where available.
+4. Add a physical wellbeing, mood, or unexpected changes goal. The parent decides which statuses their family can see. In the family Home, **Shared goal updates** shows the current goal results and questions to ask on the next call where available.
 5. Test a goal pause, a sharing change, and a restart. Pausing or declining invalidates queued actions. **Call my family** opens the Android dialer for a parent-initiated call. A shared wellbeing goal approved for important updates can also include an explicit request for family contact.
 
 For the scheduler, data model and policy boundaries, see [the care agent architecture](AGENT_ARCHITECTURE.md).
 
 ### Try a care routine
 
-1. As **Care Taker**, open a parent's **Care plan** and add a condition with a fictional care instruction, such as “Remind Mum to check her diary and ask if she did it.” Repeat to add a second condition.
+1. As **For my parent**, open a parent's **Care plan** and add a condition with a fictional care instruction, such as “Remind Mum to check her diary and ask if she did it.” Repeat to add a second condition.
 2. Review the routine. In live mode, Sarvam suggests a reminder, a reminder with a confirmation question, or a confirmation with one follow-up. Choose one or more daily times in IST, edit the suggestion, and send it for the parent's approval. For a quick demo, choose a time a few minutes ahead. The offline demo provides blank drafts for you to fill.
-3. Switch to **Care Receiver** and open **Care routines** from chat. Accept the routine before the scheduled time. Enable summary sharing if you want the result to appear on the caretaker side.
+3. Switch to **For me** and open **Care routines** from chat. Accept the routine before the scheduled time. Enable summary sharing if you want the result to appear on the caretaker side.
 4. When a single question is open, use a quick answer, type and send with the keyboard, or tap **Speak** to record and send. If several questions are open, choose which one to answer. A scheduled follow-up asks for confirmation again if the answer is still outstanding.
 5. Return to the caretaker Home to see the shared result. An active routine can be paused. Editing its message or schedule sends the revised version back to the parent for approval.
 
@@ -61,7 +61,7 @@ Use fictional notes and replies. [Sarvam Chat Completions V2](https://docs.sarva
 
 The live chat accepts typed and recorded replies in 22 Indian languages and English. Change the parent’s language in **Chat → Settings → Chat language**. [Sarvam Translate](https://docs.sarvam.ai/api-reference/text/translate-text) converts incoming text for processing and localizes chat messages and reminders. Tap **View original** to see the source message. The homepage lists the 11 Bulbul languages and shows where read-aloud needs a compatible Android voice.
 
-To try the fitness companion, create and accept a walking goal with a check-in window. Open **Chat → Settings → Memory** and turn on **Use past chats** if you want Raju to look up older turns. Tell Raju that you enjoy walking with a friend. Later, say you are thinking of going out, then explain that your plans changed. Use a fictional walk report before a scheduled check and see whether the redundant prompt is withdrawn. Settings also shows saved details and lets you forget them. To correct a detail, tell Raju in chat.
+To try the fitness companion, create and accept a walking goal with a check-in window. Open **Chat → Settings → Memory** and turn on **Remember our chats** if you want Raju to look up older turns. Tell Raju that you enjoy walking with a friend. Later, say you are thinking of going out, then explain that your plans changed. Use a fictional walk report before a scheduled check and see whether the redundant prompt is withdrawn. Settings also shows saved details and lets you forget them. To correct a detail, tell Raju in chat.
 
 The live worker uses Sarvam for conversation and optional check-in decisions. It can search eligible history, inspect progress and use current reports to revise the queue. Medicine reminders still use their approved times. The local demo uses its offline responses when live mode is off.
 

@@ -151,8 +151,8 @@ flutter build apk --release --dart-define=RAJU_API=https://raju-api.example.com
 
 Install `raju_app/build/app/outputs/flutter-apk/app-release.apk` on two Android phones. You can send the APK directly or install it by USB using `adb install -r`. If a device has an emulator/demo build signed with a different key, Android will require removing that copy before installation. [Install a Flutter APK on Android](https://docs.flutter.dev/deployment/android#install-an-apk-on-a-device)
 
-1. Switch a phone to mobile data. Sign in as **Care Taker** with the first test number, create a Home, and add the second number under **Parents**.
-2. On the other phone, sign in as **Care Receiver**. Verify that the invitation names the recipient. Choose **Join and share**, send a text and photo, and open **Read shared chat** on the caretaker phone.
+1. Switch a phone to mobile data. Sign in as **For my parent** with the first test number, create a Home, and add the second number under **Parents**.
+2. On the other phone, sign in as **For me**. Verify that the invitation names the recipient. Choose **Join and share**, send a text and photo, and open **Read shared chat** on the caretaker phone.
 3. Sign the parent out and back in. Check that the sharing prompt stays dismissed. Turn off full-chat sharing in **Settings → Family sharing**, and check that the caretaker can no longer fetch the chat.
 4. Allow Android notification permissions and configure a test reminder to verify FCM. Test real SMS after enabling Blaze and the India region.
 

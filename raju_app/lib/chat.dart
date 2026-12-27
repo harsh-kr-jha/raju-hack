@@ -32,6 +32,7 @@ class Chat extends StatefulWidget {
 
 class _ChatState extends State<Chat> with WidgetsBindingObserver {
   final text = TextEditingController();
+  final composerFocus = FocusNode();
   final scroll = ScrollController();
   final recorder = AudioRecorder();
   final player = AudioPlayer();
@@ -93,6 +94,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     speech.stop();
     discardClip();
     text.dispose();
+    composerFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -162,7 +164,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   }
 
   String targetLabel(Json target) {
-    if (target['general'] == true) return tr('Just tell Raju', 'राजू को कुछ बताएं');
+    if (target['general'] == true) return tr('Chat with Raju', 'राजू से बात करें');
     if (target['day'] != null) return tr('Lunch', 'दोपहर का खाना');
     final due = indiaTime(target['due']);
     final label = target['label'] as String? ?? tr('Care check-in', 'देखभाल का सवाल');
@@ -178,6 +180,36 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
           onTap: () => Navigator.pop(context, target)),
     ])),
   );
+
+  Future<void> showChatIdeas() async {
+    final ideas = [
+      (Icons.restaurant_outlined, tr('What should we cook today?', 'आज क्या बनाएँ?')),
+      (Icons.directions_walk_rounded, tr('I went for a walk today.', 'आज थोड़ी सैर हुई।')),
+      (Icons.notes_outlined, tr('My bowel movement today was ', 'आज पेट साफ़ होने के बारे में बताना है।')),
+      (Icons.medical_services_outlined, tr('Help me make a short note for my doctor.',
+        'डॉक्टर के लिए एक छोटा नोट बनाने में मेरी मदद करो।')),
+    ];
+    final draft = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        ListTile(title: Text(tr('What’s on your mind?', 'मन में क्या है?'),
+          style: Theme.of(sheetContext).textTheme.titleLarge)),
+        for (final (icon, idea) in ideas)
+          ListTile(leading: Icon(icon), title: Text(idea.trim()),
+            onTap: () => Navigator.pop(sheetContext, idea)),
+      ])),
+    );
+    if (!mounted || draft == null || pending != null || sending || recording ||
+        clip != null || text.text.trim().isNotEmpty) return;
+    setTarget(const {'general': true});
+    text.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+    composerFocus.requestFocus();
+  }
 
   void scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -462,10 +494,10 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
       final action = await showDialog<Json>(context: context, builder: (context) => AlertDialog(
         title: Text(tr('What Raju remembers', 'राजू को क्या याद है')),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(tr('Allow Raju to use relevant past chats with Sarvam and remember your preferences.',
-            'राजू को पुरानी बातचीत के ज़रूरी हिस्से Sarvam के साथ इस्तेमाल करने और आपकी पसंद याद रखने दें।')),
+          Text(tr('Let me look back at our chats and remember what matters to you. I use Sarvam to do this.',
+            'मुझे हमारी पुरानी बातचीत देखने और आपके लिए ज़रूरी बातें याद रखने दें। इसके लिए मैं Sarvam का इस्तेमाल करता हूँ।')),
           SwitchListTile(
-            title: Text(tr('Use past chats', 'पुरानी बातचीत इस्तेमाल करें')),
+            title: Text(tr('Remember our chats', 'हमारी बातचीत याद रखें')),
             value: data['enabled'] == true,
             onChanged: (enabled) => Navigator.pop(context, <String, dynamic>{'enabled': enabled}),
           ),
@@ -807,6 +839,17 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
               ActionChip(label: Text(tr('Skipped lunch', 'खाना नहीं खाया')),
                 onPressed: canSend ? () => send(tr('Skipped lunch', 'खाना नहीं खाया'), replyTo: quickTarget) : null),
             ]),
+          if (target == null && !generalReply)
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: text,
+              builder: (context, value, _) => value.text.trim().isNotEmpty
+                ? const SizedBox.shrink()
+                : TextButton.icon(
+                    onPressed: canSend ? showChatIdeas : null,
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                    label: Text(tr('Try asking Raju', 'राजू से पूछकर देखें')),
+                  ),
+            ),
           Material(
             color: Colors.white,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -817,11 +860,11 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
                 PopupMenuItem(value: ImageSource.camera, child: Text(tr('Camera', 'कैमरा'))),
                 PopupMenuItem(value: ImageSource.gallery, child: Text(tr('Gallery', 'गैलरी'))),
               ]),
-            Expanded(child: TextField(controller: text, minLines: 1, maxLines: 3, maxLength: 2000,
+            Expanded(child: TextField(controller: text, focusNode: composerFocus, minLines: 1, maxLines: 3, maxLength: 2000,
               textInputAction: TextInputAction.send,
               onSubmitted: canSend ? (value) => send(value) : null,
               style: TextStyle(fontSize: preferences['large_text'] == true ? 21 : 17), decoration: InputDecoration(
-                hintText: tr('Type a reply', 'जवाब लिखें'), counterText: '', isDense: true))),
+                hintText: tr('Message Raju', 'राजू को लिखें'), counterText: '', isDense: true))),
             const SizedBox(width: 6),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: text,

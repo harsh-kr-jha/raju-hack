@@ -29,18 +29,19 @@ class MultilingualChatTest(unittest.TestCase):
         return response
 
     def test_chat_translation_preserves_source_and_audio_follows_language(self):
+        greeting = "Hi, I’m Raju. I’m here whenever you want to talk about your day."
         self.call("PUT", "/me/language", self.parent, {"language": "zz"}, status=422)
         with patch.object(server, "sarvam_enabled", return_value=True), patch.object(server.sarvam, "_request") as api:
             row = self.call("GET", "/chat", self.parent).json()["messages"][0]
             self.assertTrue(row["translation_pending"])
             api.return_value = {"translated_text": "प्रणाम, हम राजू छी।"}
             self.assertTrue(server.translate_next_message())
-            api.assert_called_once_with("/translate", json={"input": "Hi, I'm Raju.",
+            api.assert_called_once_with("/translate", json={"input": greeting,
                 "source_language_code": "en-IN", "target_language_code": "mai-IN", "model": "sarvam-translate:v1"})
             self.assertFalse(server.translate_next_message())
             row = self.call("GET", "/chat", self.parent).json()["messages"][0]
             self.assertEqual((row["body"], row["body_language"], row["original_body"]),
-                             ("प्रणाम, हम राजू छी।", "mai", "Hi, I'm Raju."))
+                             ("प्रणाम, हम राजू छी।", "mai", greeting))
             audio_url = f"/chat/{row['id']}/audio"
             self.call("GET", audio_url, self.parent, status=503)
             self.call("PUT", "/me/language", self.parent, {"language": "ta"})
