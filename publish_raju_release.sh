@@ -3,7 +3,13 @@ set -euo pipefail
 
 project_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=harsh-kr-jha/raju-hack
-version=0.3.1
+app_version=$(awk '$1 == "version:" { print $2; exit }' "$project_dir/raju_app/pubspec.yaml")
+version=${app_version%+*}
+version_code=${app_version##*+}
+if [[ ! $app_version =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]; then
+  printf 'Expected an Android version and build number in pubspec.yaml.\n' >&2
+  exit 1
+fi
 tag="v${version}-pilot"
 asset="Raju-${version}.apk"
 api_url=https://3.109.134.9
@@ -38,14 +44,15 @@ if [[ -z $apk ]]; then
 fi
 "$apksigner" verify "$apk"
 manifest=$("$aapt" dump badging "$apk")
-if [[ $manifest != "package: name='in.raju.raju' versionCode='4' versionName='$version'"* ]]; then
-  printf 'Expected the signed Raju %s APK with version code 4.\n' "$version" >&2
+if [[ $manifest != "package: name='in.raju.raju' versionCode='$version_code' versionName='$version'"* ]]; then
+  printf 'Expected the signed Raju %s APK with version code %s.\n' "$version" "$version_code" >&2
   exit 1
 fi
 release_dir=$(mktemp -d "build/raju-release.XXXXXXXX")
 trap 'rm -f "$release_dir/$asset"; rmdir "$release_dir"' EXIT
 ln "$apk" "$release_dir/$asset"
+release_target=${RAJU_RELEASE_TARGET:-$(gh api "repos/$repo/commits/main" --jq '.sha')}
 gh release create "$tag" "$release_dir/$asset" --repo "$repo" \
-  --prerelease --title "Raju ${version} Android pilot" \
-  --notes 'A refreshed welcome screen and family Home for the Raju pilot. The signed APK uses the deployed Raju API and was built from the local pilot source.'
+  --target "$release_target" --prerelease --title "Raju ${version} Android pilot" \
+  --notes 'Meet Raju, your AI companion in your own language. This pilot gives Raju a consistent look across chat and family views, credits Sarvam AI, and adds chat starters for meals, walks, digestion, and doctor notes. Parents choose what to remember and share.'
 gh release view "$tag" --repo "$repo" --json url,assets --jq '.url, (.assets[] | .url)'
