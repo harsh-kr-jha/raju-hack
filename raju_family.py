@@ -80,6 +80,7 @@ class Sharing(BaseModel):
     urgent: bool = False
     include_history: bool = False
     history_start: date | None = None
+    share_chat: bool | None = None
 
 
 class Refresh(BaseModel):
@@ -100,7 +101,7 @@ def epoch(moment):
 
 def access(db, phone, owner=None):
     row = db.execute("""
-        SELECT m.phone,m.owner,m.name,s.detailed,s.urgent,s.start_at,s.version
+        SELECT m.phone,m.owner,m.name,m.share_chat,s.detailed,s.urgent,s.start_at,s.version
         FROM members m LEFT JOIN family_sharing s ON m.phone=s.phone
         WHERE m.phone=? AND m.state='active'
     """, (phone,)).fetchone()
@@ -477,6 +478,7 @@ def attach(app, database, identity, now, live):
         with database() as db:
             row = access(db, phone)
             return {"detailed": bool(row["detailed"]), "urgent": bool(row["urgent"]),
+                    "share_chat": bool(row["share_chat"]),
                     "start_at": row["start_at"], "recipient": row["owner"],
                     "incidents": [dict(i) for i in db.execute("""
                         SELECT id,created,state,delivery FROM family_incidents WHERE phone=?
@@ -491,7 +493,14 @@ def attach(app, database, identity, now, live):
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
             row = access(db, phone)
-            if data.detailed and not data.include_history and row["detailed"] and row["start_at"]:
+            if data.share_chat is not None:
+                db.execute("UPDATE members SET share_chat=? WHERE phone=?", (data.share_chat, phone))
+                if not data.share_chat:
+                    db.execute("""
+                        DELETE FROM shared_attachments WHERE message_id IN
+                            (SELECT id FROM messages WHERE phone=?)
+                    """, (phone,))
+            if data.detailed and not data.include_history and row["detailed"] and row["start_at"] is not None:
                 start = row["start_at"]
             elif data.include_history and data.history_start:
                 start = data.history_start.isoformat()
@@ -521,6 +530,7 @@ def attach(app, database, identity, now, live):
             if not db.execute("SELECT 1 FROM messages WHERE id=? AND phone=? AND sender='you'", (source, phone)).fetchone():
                 raise HTTPException(404, "This message is unavailable.")
             db.execute("INSERT OR IGNORE INTO family_private VALUES(?)", (source,))
+            db.execute("DELETE FROM shared_attachments WHERE message_id=?", (source,))
             db.execute("DELETE FROM family_facts WHERE source=?", (source,))
             db.execute("""
                 UPDATE family_incidents SET state='withdrawn'
@@ -628,6 +638,15 @@ def attach(app, database, identity, now, live):
                 raise HTTPException(404, "This alert is unavailable.")
             db.execute("DELETE FROM family_incident_outbox WHERE incident=?", (incident_id,))
         return {"ok": True}
+
+
+def enable_detailed_sharing(db, phone, moment):
+    db.execute("""
+        INSERT INTO family_sharing VALUES(?,1,0,'',1)
+        ON CONFLICT(phone) DO UPDATE SET detailed=1,start_at='',version=version+1
+    """, (phone,))
+    invalidate(db, phone)
+    queue_report(db, phone, "week", moment)
 
 
 def invalidate(db, phone):

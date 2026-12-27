@@ -21,6 +21,52 @@ class FamilyTest(TestCase):
             "client_id": key, "body": body, "general": True,
         })["id"]
 
+    def test_full_sharing_survives_retries_and_controls_chat_and_media_access(self):
+        path = f"/home/members/{pilot.PARENT}/chat"
+        self.request("GET", path, pilot.CARETAKER, status=404)
+        choice = {"reminders": True, "sharing": True, "share_chat": True, "owner": pilot.CARETAKER}
+        self.request("PUT", "/membership", pilot.PARENT, choice)
+        self.assertEqual(self.request("GET", "/me", pilot.PARENT)["member"]["share_chat"], 1)
+        self.assertTrue(self.request("GET", "/me/family-sharing", pilot.PARENT)["detailed"])
+        photo = self.request("POST", "/chat", pilot.PARENT, {
+            "client_id": "shared-photo", "kind": "photo", "media": "cGhvdG8=", "general": True,
+        })["id"]
+        voice = self.request("POST", "/chat", pilot.PARENT, {
+            "client_id": "shared-voice", "kind": "voice", "media": "dm9pY2U=", "general": True,
+        })["id"]
+        self.request("GET", path, pilot.OTHER, status=404)
+        self.request("GET", f"{path}/{photo}/attachment", pilot.OTHER, status=404)
+        response = self.client.get(f"{path}/{photo}/attachment",
+                                   headers={"Authorization": f"Bearer {pilot.CARETAKER}"})
+        self.assertEqual(response.content, b"photo")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.request("PUT", f"/me/family-sharing/private/{photo}", pilot.PARENT)
+        self.request("GET", f"{path}/{photo}/attachment", pilot.CARETAKER, status=404)
+        visible = self.request("GET", path, pilot.CARETAKER)["messages"]
+        self.assertIn(voice, [item["id"] for item in visible if item["has_attachment"]])
+        self.assertNotIn(photo, [item["id"] for item in visible])
+
+        self.request("PUT", "/me/family-sharing", pilot.PARENT, {"share_chat": False})
+        self.request("PUT", "/membership", pilot.PARENT, choice)
+        self.assertEqual(self.request("GET", "/me", pilot.PARENT)["member"]["share_chat"], 0)
+        self.request("GET", path, pilot.CARETAKER, status=404)
+        self.request("GET", f"{path}/{voice}/attachment", pilot.CARETAKER, status=404)
+        with server.database() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM shared_attachments").fetchone()[0], 0)
+
+    def test_parent_can_join_with_chat_private_and_answer_is_saved(self):
+        parent = "+15550100104"
+        self.request("POST", "/home/invites", pilot.CARETAKER, {
+            "phone": parent, "name": "Dad", "language": "en", "lunch": "12:15",
+        })
+        choice = {"reminders": False, "sharing": False, "share_chat": False, "owner": pilot.CARETAKER}
+        self.request("PUT", "/membership", parent, {**choice, "owner": pilot.OTHER}, status=409)
+        self.request("PUT", "/membership", parent, choice)
+        self.request("PUT", "/membership", parent, {**choice, "share_chat": True, "sharing": True})
+        member = self.request("GET", "/me", parent)["member"]
+        self.assertEqual((member["state"], member["share_chat"], member["sharing"]), ("active", 0, 0))
+        self.request("GET", f"/home/members/{parent}/chat", pilot.CARETAKER, status=404)
+
     def test_history_and_revocation(self):
         path = f"/home/members/{pilot.PARENT}/summaries"
         old = self.send("old-update", "I went to the park with friends.")

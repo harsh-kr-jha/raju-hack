@@ -12,7 +12,7 @@ import threading
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Response
+from fastapi import FastAPI, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
 import raju_care as care
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS members(
     name TEXT NOT NULL, relationship TEXT NOT NULL, language TEXT NOT NULL,
     lunch TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'invited',
     paused INTEGER NOT NULL DEFAULT 0, reminders INTEGER NOT NULL DEFAULT 0,
-    sharing INTEGER NOT NULL DEFAULT 0
+    sharing INTEGER NOT NULL DEFAULT 0, share_chat INTEGER
 );
 CREATE TABLE IF NOT EXISTS meals(
     phone TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'no reply',
@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS messages(
     created TEXT NOT NULL, UNIQUE(phone, client_id)
 );
 CREATE INDEX IF NOT EXISTS chat ON messages(phone,id);
+CREATE TABLE IF NOT EXISTS shared_attachments(
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    content BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS message_translations(
     message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     language TEXT NOT NULL, body TEXT, attempts INTEGER NOT NULL DEFAULT 0,
@@ -511,6 +515,8 @@ async def lifespan(_app):
         goals.initialize(db)
         db.executescript(memory.SCHEMA + companion.SCHEMA + family.SCHEMA)
         db.execute("BEGIN IMMEDIATE")
+        if "share_chat" not in {row["name"] for row in db.execute("PRAGMA table_info(members)")}:
+            db.execute("ALTER TABLE members ADD COLUMN share_chat INTEGER")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
         if "goal_occurrence_id" not in columns:
             db.execute("ALTER TABLE messages ADD COLUMN goal_occurrence_id INTEGER")
@@ -574,6 +580,8 @@ class ConsentInput(BaseModel):
     accept: bool = True
     reminders: bool
     sharing: bool
+    share_chat: bool | None = None
+    owner: str | None = None
 
 
 class ChatInput(BaseModel):
@@ -635,7 +643,7 @@ def view_home(phone=Depends(identity)):
         care_today = care.summary(db, phone, day)
         return {"home": dict(record), "day": day,
                 "members": [dict(row) for row in db.execute("""
-                    SELECT phone,name,relationship,language,lunch,state,paused FROM members
+                    SELECT phone,name,relationship,language,lunch,state,paused,share_chat FROM members
                     WHERE owner=? ORDER BY name
                 """, (phone,))],
                 "today": summary(db, phone, day),
@@ -682,6 +690,11 @@ def consent(data: ConsentInput, phone=Depends(identity)):
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         row = member(db, phone, active=False)
+        if data.owner is not None and data.owner != row["owner"]:
+            raise HTTPException(409, "Your invitation changed. Check it again before joining.")
+        if data.share_chat is not None and row["share_chat"] is not None:
+            # An initial answer may be retried after the request already committed.
+            return {"ok": True}
         if not data.accept:
             db.execute("DELETE FROM members WHERE phone=?", (phone,))
             db.execute("DELETE FROM meals WHERE phone=?", (phone,))
@@ -691,6 +704,11 @@ def consent(data: ConsentInput, phone=Depends(identity)):
         else:
             db.execute("UPDATE members SET state='active',reminders=?,sharing=? WHERE phone=?",
                        (data.reminders, data.sharing, phone))
+            if data.share_chat is not None:
+                db.execute("UPDATE members SET share_chat=? WHERE phone=?", (data.share_chat, phone))
+                if data.share_chat:
+                    moment = now()
+                    family.enable_detailed_sharing(db, phone, moment)
             if row["state"] == "invited":
                 message(db, phone, None, "raju", "नमस्ते! मैं राजू हूँ।" if row["language"] == "hi" else "Hi, I'm Raju.")
     return {"ok": True}
@@ -837,6 +855,8 @@ def send(data: ChatInput, phone=Depends(identity)):
                       media if legacy_target or needs_routing else None, data.client_id,
                       "pending" if legacy_target else "done",
                       occurrence_id=occurrence_id, goal_occurrence_id=goal_occurrence_id)
+        if media and row["share_chat"]:
+            db.execute("INSERT INTO shared_attachments VALUES(?,?)", (mid, media))
         if data.kind == "text":
             family.capture_help(db, phone, mid, body, moment)
         if needs_routing and goals.enqueue_inbound(db, phone, mid, goal_occurrence_id, moment, converse=data.general):
@@ -857,6 +877,49 @@ def send(data: ChatInput, phone=Depends(identity)):
                 reply = "आपका संदेश मिल गया।" if row["language"] == "hi" else "I received your message."
             message(db, phone, None, "raju", reply)
         return {"id": mid}
+
+
+def shared_chat_member(db, target, owner):
+    if not db.execute("""
+        SELECT 1 FROM members WHERE phone=? AND owner=? AND state='active' AND share_chat=1
+    """, (target, owner)).fetchone():
+        raise HTTPException(404, "Shared chat is unavailable.")
+
+
+@app.get("/home/members/{target}/chat")
+def shared_chat(target: str, response: Response, before: int | None = Query(default=None, ge=1),
+                owner=Depends(identity)):
+    response.headers["Cache-Control"] = "no-store"
+    with database() as db:
+        db.execute("BEGIN")
+        shared_chat_member(db, target, owner)
+        rows = db.execute("""
+            SELECT m.id,m.sender,m.body,m.kind,m.created,a.message_id IS NOT NULL AS has_attachment
+            FROM messages m LEFT JOIN shared_attachments a ON a.message_id=m.id
+            WHERE m.phone=? AND m.id<COALESCE(?,9223372036854775807)
+              AND NOT EXISTS (SELECT 1 FROM family_private p WHERE p.source=m.id)
+              AND NOT EXISTS (SELECT 1 FROM companion_forgotten f WHERE f.phone=m.phone AND f.source=m.id)
+            ORDER BY m.id DESC LIMIT 51
+        """, (target, before)).fetchall()
+        return {"messages": [dict(row) for row in rows[:50]], "has_older": len(rows) > 50}
+
+
+@app.get("/home/members/{target}/chat/{message_id}/attachment")
+def shared_attachment(target: str, message_id: int, owner=Depends(identity)):
+    with database() as db:
+        db.execute("BEGIN")
+        shared_chat_member(db, target, owner)
+        row = db.execute("""
+            SELECT a.content,m.kind FROM shared_attachments a JOIN messages m ON m.id=a.message_id
+            WHERE m.id=? AND m.phone=?
+              AND NOT EXISTS (SELECT 1 FROM family_private p WHERE p.source=m.id)
+              AND NOT EXISTS (SELECT 1 FROM companion_forgotten f WHERE f.phone=m.phone AND f.source=m.id)
+        """, (message_id, target)).fetchone()
+        if not row:
+            raise HTTPException(404, "Attachment unavailable.")
+        # The app decodes the bytes as a photo or recording.
+        return Response(row["content"], media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/chat/{message_id}/audio")
