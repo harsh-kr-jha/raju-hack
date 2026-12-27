@@ -537,7 +537,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
           TextButton(onPressed: () => Navigator.pop(context, 'preferences'),
             child: Text(tr('Check-in preferences', 'रिमाइंडर की पसंद'))),
           TextButton(onPressed: () => Navigator.pop(context, 'family'),
-            child: Text(tr('Chat summaries and urgent alerts', 'चैट का सारांश और ज़रूरी अलर्ट'))),
+            child: Text(tr('Family sharing', 'परिवार के साथ साझा करें'))),
           TextButton(onPressed: () => Navigator.pop(context, 'memory'),
             child: Text(tr('Memory', 'यादें'))),
           TextButton(onPressed: () => Navigator.pop(context, 'signout'), child: Text(tr('Sign out', 'साइन आउट'))),
@@ -602,8 +602,8 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
   Future<void> keepPrivate(Object id) async {
     final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: Text(tr('Keep this message private?', 'यह संदेश निजी रखें?')),
-      content: Text(tr('Raju will exclude it from future family summaries.',
-        'राजू इसे आगे के पारिवारिक सारांश में शामिल नहीं करेगा।')),
+      content: Text(tr('Raju will hide this message and its attachment from shared chat and future family summaries.',
+        'राजू इस संदेश और इसकी फ़ाइल को साझा चैट और आगे के पारिवारिक सारांश से हटा देगा।')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel', 'रद्द करें'))),
         FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Keep private', 'निजी रखें'))),

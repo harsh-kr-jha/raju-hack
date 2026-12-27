@@ -72,12 +72,26 @@ class Api {
       await response.drain<void>().timeout(const Duration(seconds: 5));
       return null;
     }
+    return (bytes: await _readBytes(response, 2000000), mimeType: mimeType);
+  }
+
+  Future<Uint8List> sharedAttachment(String path) async {
+    final request = await _request(path, 'GET', _client);
+    final response = await request.close().timeout(const Duration(seconds: 25));
+    if (response.statusCode != 200) {
+      await response.drain<void>().timeout(const Duration(seconds: 5));
+      throw Exception('This attachment is unavailable.');
+    }
+    return _readBytes(response, 3000000);
+  }
+
+  Future<Uint8List> _readBytes(HttpClientResponse response, int maxBytes) async {
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(const Duration(seconds: 10))) {
       bytes.add(chunk);
-      if (bytes.length > 2000000) throw Exception('Voice playback is too large.');
+      if (bytes.length > maxBytes) throw Exception('This media file is too large.');
     }
-    return (bytes: bytes.takeBytes(), mimeType: mimeType);
+    return bytes.takeBytes();
   }
 }
 

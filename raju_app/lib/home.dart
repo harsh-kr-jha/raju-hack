@@ -91,14 +91,16 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> shareApp() async {
+  Future<void> shareApp([Json? parent]) async {
     const channel = MethodChannel('raju/android');
     final source = await channel.invokeMethod<String>('installedApk');
     if (source == null) throw Exception('The Raju APK is unavailable.');
     final cache = await getTemporaryDirectory();
     final apk = await File(source).copy('${cache.path}/Raju.apk');
     await Share.shareXFiles([XFile(apk.path, mimeType: 'application/vnd.android.package-archive')],
-      text: 'Install Raju, choose Care Receiver and sign in with your mobile number.');
+      text: parent == null
+        ? 'Install Raju, choose Care Receiver and sign in with your mobile number.'
+        : 'I invited you to Raju. Install it, choose Care Receiver and sign in with ${parent['phone']}.');
   }
 
   Future<void> openCare(Json entry) async {
@@ -226,6 +228,9 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                     switch (option) {
                       case 'summary':
                         Navigator.push(context, MaterialPageRoute(builder: (_) => FamilyReportPage(api: widget.api, parent: entry)));
+                      case 'chat':
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => SharedChatPage(api: widget.api, parent: entry)));
+                      case 'invite': run(() => shareApp(entry));
                       case 'goals': openGoals(entry);
                       case 'care': openCare(entry);
                       case 'schedule': edit('Schedule', entry);
@@ -233,11 +238,15 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                     }
                   },
                   itemBuilder: (_) => [
+                    if (entry['state'] == 'active' && entry['share_chat'] == 1)
+                      const PopupMenuItem(value: 'chat', child: Text('Read shared chat')),
                     if (entry['state'] == 'active')
                       const PopupMenuItem(value: 'summary', child: Text('Read summary')),
                     const PopupMenuItem(value: 'goals', child: Text('Care goals')),
                     const PopupMenuItem(value: 'care', child: Text('Care plan')),
                     const PopupMenuItem(value: 'schedule', child: Text('Lunch schedule')),
+                    if (entry['state'] == 'invited')
+                      const PopupMenuItem(value: 'invite', child: Text('Share invitation')),
                     if (entry['state'] == 'invited')
                       const PopupMenuItem(value: 'cancel', child: Text('Cancel invitation')),
                   ],

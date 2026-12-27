@@ -14,11 +14,21 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ChatLanguage.load();
-  if (!demo) await Firebase.initializeApp();
+  String? setupProblem;
+  if (!demo) {
+    try {
+      await Firebase.initializeApp();
+    } catch (_) {
+      setupProblem = 'Phone sign-in is unavailable. Install a Raju build configured for Firebase.';
+    }
+  }
   runApp(MaterialApp(
     title: 'Raju',
     theme: rajuTheme(),
-    home: const Raju(),
+    home: setupProblem == null ? const Raju() : Scaffold(
+      appBar: AppBar(title: const Text('Raju')),
+      body: Padding(padding: const EdgeInsets.all(24), child: Text(setupProblem)),
+    ),
   ));
 }
 
@@ -68,7 +78,9 @@ class _RajuState extends State<Raju> {
     if (!mounted) return;
     setState(() {
       profile = data;
-      role ??= data['member'] != null ? 'receiver' : data['home'] != null ? 'taker' : null;
+      role = data['member'] != null && (role != 'taker' || data['home'] == null)
+          ? 'receiver'
+          : data['home'] != null && role != 'receiver' ? 'taker' : role;
     });
   }
 
@@ -97,14 +109,18 @@ class _RajuState extends State<Raju> {
     if (!demo) {
       await tokenRefresh?.cancel();
       tokenRefresh = null;
-      final token = registeredToken ?? await FirebaseMessaging.instance.getToken();
-      if (token != null) {
-        try {
+      try {
+        final token = registeredToken ?? await FirebaseMessaging.instance.getToken();
+        if (token != null) {
           await api.call('/device', method: 'DELETE', data: {'token': token});
-        } catch (_) {
-          // Generic alerts contain no account or meal details.
         }
+      } catch (_) {
+        // Device registration can be unavailable while the API is offline.
+      }
+      try {
         await FirebaseMessaging.instance.deleteToken();
+      } catch (_) {
+        // Signing out still works when the messaging service is unavailable.
       }
       await FirebaseAuth.instance.signOut();
     }
@@ -164,7 +180,8 @@ class _RajuState extends State<Raju> {
     if (profile != null && role == 'taker') {
       return CareHome(api: api, onSignOut: signOut, onNotifications: notifications);
     }
-    if (profile != null && role == 'receiver' && member?['state'] == 'active') {
+    if (profile != null && role == 'receiver' && member?['state'] == 'active' &&
+        member?['share_chat'] != null) {
       return Chat(api: api, member: member!, onSignOut: signOut, onChanged: load,
         onNotifications: notifications);
     }
@@ -173,12 +190,15 @@ class _RajuState extends State<Raju> {
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
         if (profile != null && role == 'receiver')
           if (member != null)
-            JoinHome(member: member, onJoin: (accept, reminders, sharing) => run(() async {
+            JoinHome(key: ValueKey(member['owner']), member: member, busy: busy,
+              onJoin: (accept, reminders, sharing) => run(() async {
               await api.call('/membership', method: 'PUT',
-                data: {'accept': accept, 'reminders': reminders, 'sharing': sharing});
+                data: {'accept': accept, 'reminders': reminders, 'owner': member['owner'],
+                  'sharing': sharing || member['sharing'] == 1,
+                  if (accept) 'share_chat': sharing});
               await load();
               if (accept && reminders) await notifications();
-            }))
+            }), onSignOut: () => run(signOut))
           else ...[
             const Text('Ask your family to check the number they added.'),
             FilledButton(onPressed: busy ? null : () => run(load), child: const Text('Check again')),
@@ -215,7 +235,7 @@ class _RajuState extends State<Raju> {
             enabled: verification == null, decoration: InputDecoration(hintText: demo ? '+15550100102' : '+91')),
           const SizedBox(height: 12),
           if (!demo)
-            const Text('Raju uses Firebase to verify your phone number by SMS. Your number is sent to Google for verification and abuse prevention.'),
+            const Text('Use your phone number to sign up or sign in. Raju sends it to Google for SMS verification and abuse prevention.'),
           if (verification != null)
             TextField(controller: code, keyboardType: TextInputType.number,
               autofillHints: const [AutofillHints.oneTimeCode],
@@ -231,7 +251,8 @@ class _RajuState extends State<Raju> {
                 verificationId: verification!, smsCode: code.text.trim()));
               await load();
             }
-          }), child: Text(demo ? 'Continue' : verification == null ? 'Send code' : 'Verify code')),
+          }), child: Text(api.signedIn ? 'Retry connection'
+            : demo ? 'Continue' : verification == null ? 'Send SMS code' : 'Verify code')),
           if (verification != null)
             TextButton(onPressed: busy ? null : () => run(requestCode), child: const Text('Resend code')),
           TextButton(onPressed: busy ? null : () => setState(() {
@@ -246,35 +267,49 @@ class _RajuState extends State<Raju> {
 }
 
 class JoinHome extends StatefulWidget {
-  const JoinHome({super.key, required this.member, required this.onJoin});
+  const JoinHome({super.key, required this.member, required this.busy,
+    required this.onJoin, required this.onSignOut});
   final Json member;
+  final bool busy;
   final void Function(bool accept, bool reminders, bool sharing) onJoin;
+  final VoidCallback onSignOut;
 
   @override
   State<JoinHome> createState() => _JoinHomeState();
 }
 
 class _JoinHomeState extends State<JoinHome> {
-  bool reminders = true, sharing = false;
+  late bool reminders = widget.member['state'] == 'invited' || widget.member['reminders'] == 1;
 
   @override
   Widget build(BuildContext context) {
     final hindi = widget.member['language'] == 'hi';
+    final invited = widget.member['state'] == 'invited';
+    final recipient = '${widget.member['home_name']} (${widget.member['owner']})';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(hindi ? '${widget.member['home_name']} से जुड़ें' : 'Join ${widget.member['home_name']}',
+      Text(hindi ? '$recipient के साथ क्या साझा करें?' : 'What would you like to share with $recipient?',
         style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 12),
       Text(hindi
-        ? 'दोपहर का रिमाइंडर ${widget.member['lunch']} बजे। अगर आप अनुमति दें, तो परिवार को खाने का सार दिखेगा। संदेश, फोटो और रिकॉर्डिंग निजी हैं।'
-        : 'Lunch reminder at ${widget.member['lunch']}. With your permission, family can see a summary like “Reported dal and rice.” Your chat, photos and recordings stay private.'),
+        ? 'अगर आप अनुमति दें, तो वे आपकी चैट, खाने और बातचीत के सारांश, और अब से भेजी गई फ़ोटो और आवाज़ के संदेश देख सकेंगे। आप बाद में सेटिंग्स में इसे बदल सकते हैं।'
+        : 'If you choose to share, they can read your chat and meal and conversation summaries, and see photos and listen to voice notes you send from now on. You can change sharing in Settings.'),
+      const SizedBox(height: 12),
       Text(hindi
-        ? 'राजू आपके जवाब दर्ज करता है। जवाब समझने के लिए टेक्स्ट और आवाज़ Sarvam को भेजी जा सकती है।'
-        : 'Raju stores your replies. Text and voice may be sent to Sarvam to understand your answer.'),
-      SwitchListTile(title: Text(hindi ? 'रिमाइंडर' : 'Lunch reminders'), value: reminders,
-        onChanged: (value) => setState(() => reminders = value)),
-      SwitchListTile(title: Text(hindi ? 'परिवार को खाने का सार दिखाएँ' : 'Share meal summaries'), value: sharing,
-        onChanged: (value) => setState(() => sharing = value)),
-      FilledButton(onPressed: () => widget.onJoin(true, reminders, sharing), child: Text(hindi ? 'जुड़ें' : 'Join Home')),
-      TextButton(onPressed: () => widget.onJoin(false, false, false), child: Text(hindi ? 'अभी नहीं' : 'Decline')),
+        ? 'राजू आपके जवाब दर्ज करता है। जवाब समझने और साझा सारांश बनाने के लिए राजू Sarvam का इस्तेमाल कर सकता है।'
+        : 'Raju stores your replies and may use Sarvam to understand them and generate shared summaries.'),
+      if (invited)
+        SwitchListTile(title: Text(hindi ? 'दोपहर का रिमाइंडर' : 'Lunch reminders'),
+          subtitle: Text('${widget.member['lunch']} IST'), value: reminders,
+          onChanged: widget.busy ? null : (value) => setState(() => reminders = value)),
+      FilledButton(onPressed: widget.busy ? null : () => widget.onJoin(true, reminders, true),
+        child: Text(hindi ? 'चैट और सारांश साझा करें' : invited ? 'Join and share' : 'Share chat and summaries')),
+      OutlinedButton(onPressed: widget.busy ? null : () => widget.onJoin(true, reminders, false),
+        child: Text(hindi ? 'चैट निजी रखें' : invited ? 'Join with chat private' : 'Keep chat private')),
+      if (invited)
+        TextButton(onPressed: widget.busy ? null : () => widget.onJoin(false, false, false),
+          child: Text(hindi ? 'निमंत्रण अस्वीकार करें' : 'Decline invitation')),
+      TextButton(onPressed: widget.busy ? null : widget.onSignOut,
+        child: Text(hindi ? 'साइन आउट' : 'Sign out')),
     ]);
   }
 }

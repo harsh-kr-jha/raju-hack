@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -184,6 +185,7 @@ class FamilySharingPage extends StatefulWidget {
 class _FamilySharingPageState extends State<FamilySharingPage> {
   Json? data;
   bool detailed = false;
+  bool shareChat = false;
   bool urgent = false;
   bool history = false;
   bool busy = false;
@@ -199,7 +201,12 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
   Future<void> load() => run(() async {
     final result = await widget.api.call('/me/family-sharing');
     if (!mounted) return;
-    setState(() { data = result; detailed = result['detailed'] == true; urgent = result['urgent'] == true; });
+    setState(() {
+      data = result;
+      detailed = result['detailed'] == true;
+      shareChat = result['share_chat'] == true;
+      urgent = result['urgent'] == true;
+    });
   });
 
   Future<void> run(Future<void> Function() work) async {
@@ -226,6 +233,12 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
         TextButton(onPressed: load, child: Text(tr('Retry', 'फिर कोशिश करें'))),
       if (data != null) ...[
         Text(tr('Caretaker · ${data!['recipient']}', 'देखभाल करने वाले · ${data!['recipient']}')),
+        SwitchListTile(
+          title: Text(tr('Share full chat and attachments', 'पूरी चैट और फ़ाइलें साझा करें')),
+          subtitle: Text(tr(
+            'Share the conversation and new photos and voice notes with your caretaker.',
+            'अपनी बातचीत और नई फ़ोटो और आवाज़ के संदेश देखभाल करने वाले के साथ साझा करें।')),
+          value: shareChat, onChanged: busy ? null : (value) => setState(() => shareChat = value)),
         SwitchListTile(title: Text(tr('Detailed summaries', 'विस्तृत सारांश')),
           subtitle: Text(tr('Allow Raju to use Sarvam to summarize your chats, including everyday conversations.',
             'रोज़मर्रा की बातचीत समेत आपकी चैट का सार बनाने के लिए राजू Sarvam का इस्तेमाल कर सकता है।')),
@@ -239,7 +252,8 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
           value: urgent, onChanged: busy ? null : (value) => setState(() => urgent = value)),
         FilledButton(onPressed: busy ? null : () => run(() async {
           await widget.api.call('/me/family-sharing', method: 'PUT',
-            data: {'detailed': detailed, 'urgent': urgent, 'include_history': detailed && history});
+            data: {'detailed': detailed, 'urgent': urgent, 'include_history': detailed && history,
+              if (shareChat != data!['share_chat']) 'share_chat': shareChat});
           if (mounted) Navigator.pop(context);
         }), child: Text(tr('Save', 'सेव करें'))),
         for (final item in data!['incidents'] as List)
@@ -256,5 +270,131 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
           ),
       ],
     ]),
+  );
+}
+
+class SharedChatPage extends StatefulWidget {
+  const SharedChatPage({super.key, required this.api, required this.parent});
+  final Api api;
+  final Json parent;
+
+  @override
+  State<SharedChatPage> createState() => _SharedChatPageState();
+}
+
+class _SharedChatPageState extends State<SharedChatPage> {
+  final messages = <Json>[];
+  bool loading = false, hasOlder = false, openingAttachment = false;
+  String? error;
+  String get path => '/home/members/${Uri.encodeComponent(widget.parent['phone'] as String)}/chat';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load({bool older = false}) async {
+    if (loading) return;
+    setState(() { loading = true; error = null; });
+    try {
+      final result = await widget.api.call(older ? '$path?before=${messages.last['id']}' : path);
+      if (!mounted) return;
+      setState(() {
+        if (!older) messages.clear();
+        messages.addAll((result['messages'] as List).cast<Json>());
+        hasOlder = result['has_older'] == true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        messages.clear();
+        hasOlder = false;
+        error = errorText(e);
+      });
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> openAttachment(Json message) async {
+    if (openingAttachment) return;
+    setState(() { openingAttachment = true; error = null; });
+    try {
+      final bytes = await widget.api.sharedAttachment('$path/${message['id']}/attachment');
+      if (!mounted) return;
+      if (message['kind'] == 'photo') {
+        await showDialog<void>(context: context, builder: (context) => AlertDialog(
+          title: const Text('Shared photo'),
+          content: InteractiveViewer(child: Image.memory(bytes,
+            errorBuilder: (_, error, stackTrace) => const Text('This photo could not be opened.'))),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+        ));
+      } else {
+        final player = AudioPlayer();
+        try {
+          await player.play(BytesSource(bytes, mimeType: 'audio/mp4'));
+          if (!mounted) return;
+          await showDialog<void>(context: context, builder: (context) => AlertDialog(
+            title: const Text('Voice note'),
+            content: StreamBuilder<PlayerState>(
+              stream: player.onPlayerStateChanged,
+              initialData: player.state,
+              builder: (context, snapshot) => Text(snapshot.data == PlayerState.completed
+                ? 'Playback finished' : 'Playing recording'),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+          ));
+        } finally {
+          await player.dispose();
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      await load();
+      if (mounted && error == null) setState(() => error = errorText(e));
+    } finally {
+      if (mounted) setState(() => openingAttachment = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('${widget.parent['name']} · Shared chat')),
+    body: RefreshIndicator(
+      onRefresh: load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (loading) const LinearProgressIndicator(),
+          if (error != null) ListTile(title: Text(error!),
+            trailing: TextButton(onPressed: load, child: const Text('Retry'))),
+          if (!loading && error == null && messages.isEmpty)
+            const Text('No shared messages yet.'),
+          for (final message in messages)
+            Card(child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(message['sender'] == 'you' ? widget.parent['name'] as String : 'Raju',
+                  style: Theme.of(context).textTheme.titleSmall),
+                Text((message['created'] as String).split('.').first.split('+').first.replaceFirst('T', ' '),
+                  style: Theme.of(context).textTheme.labelSmall),
+                if ((message['body'] as String).isNotEmpty) SelectableText(message['body'] as String),
+                if (message['has_attachment'] == 1)
+                  TextButton.icon(
+                    onPressed: openingAttachment ? null : () => openAttachment(message),
+                    icon: Icon(message['kind'] == 'photo' ? Icons.image_outlined : Icons.play_arrow),
+                    label: Text(message['kind'] == 'photo' ? 'View photo' : 'Play voice note'),
+                  )
+                else if (message['kind'] != 'text')
+                  Text(message['kind'] == 'photo' ? 'Photo unavailable' : 'Recording unavailable'),
+              ]),
+            )),
+          if (hasOlder)
+            TextButton(onPressed: loading ? null : () => load(older: true), child: const Text('Older messages')),
+        ],
+      ),
+    ),
   );
 }
