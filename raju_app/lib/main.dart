@@ -10,6 +10,7 @@ import 'chat.dart';
 import 'home.dart';
 import 'languages.dart';
 import 'theme.dart';
+import 'welcome.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -185,6 +186,15 @@ class _RajuState extends State<Raju> {
       return Chat(api: api, member: member!, onSignOut: signOut, onChanged: load,
         onNotifications: notifications);
     }
+    if (role == null) {
+      return WelcomePage(
+        busy: busy,
+        problem: problem,
+        onCaretaker: () => setState(() => role = 'taker'),
+        onReceiver: () => setState(() => role = 'receiver'),
+        onRetry: api.signedIn && profile == null ? () => run(load) : null,
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Raju')),
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -204,31 +214,7 @@ class _RajuState extends State<Raju> {
             FilledButton(onPressed: busy ? null : () => run(load), child: const Text('Check again')),
             TextButton(onPressed: () => run(signOut), child: const Text('Sign out')),
           ]
-        else if (role == null) ...[
-          const Align(alignment: Alignment.centerLeft, child: RajuMark(size: 56)),
-          const SizedBox(height: 16),
-          Text('How will you use Raju?', style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 16),
-          const LanguageOverview(),
-          Card(child: ListTile(
-            leading: const Icon(Icons.family_restroom_outlined),
-            title: const Text('Care Taker'),
-            subtitle: const Text('Set up reminders for someone you care for'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: busy ? null : () => setState(() => role = 'taker'),
-          )),
-          Card(child: ListTile(
-            leading: const Icon(Icons.chat_bubble_outline),
-            title: const Text('Care Receiver'),
-            subtitle: const Text('Get reminders and reply to Raju'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: busy ? null : () => setState(() => role = 'receiver'),
-          )),
-          const SizedBox(height: 12),
-          TextButton(onPressed: () => setState(() => role = 'receiver'), child: const Text('मुझे रिमाइंडर चाहिए')),
-          if (api.signedIn && profile == null)
-            TextButton(onPressed: () => run(load), child: const Text('Retry connection')),
-        ] else ...[
+        else ...[
           Text(role == 'receiver' ? 'Your mobile number · मोबाइल नंबर' : 'Your mobile number'),
           const SizedBox(height: 12),
           TextField(controller: phone, keyboardType: TextInputType.phone,

@@ -1,8 +1,58 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 const rajuTeal = Color(0xff164856);
 const rajuGold = Color(0xfff1ba64);
 const rajuIvory = Color(0xfff8f5ee);
+
+class FrontPageBackground extends StatelessWidget {
+  const FrontPageBackground({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xfffff6ec), Color(0xfff6f7f0), Color(0xffdbece8)],
+        stops: [0, .48, 1],
+      ),
+    ),
+    child: child,
+  );
+}
+
+class FrostedPanel extends StatelessWidget {
+  const FrostedPanel({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const radius = BorderRadius.all(Radius.circular(24));
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [BoxShadow(color: Color(0x10234340), blurRadius: 22, offset: Offset(0, 8))],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: Material(
+            color: const Color(0xaaffffff),
+            shape: const RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(color: Color(0xdeffffff)),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 ThemeData rajuTheme() {
   final colors = ColorScheme.fromSeed(seedColor: rajuTeal).copyWith(

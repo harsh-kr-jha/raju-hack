@@ -164,19 +164,17 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final urgent = dashboard?['incidents'] as List? ?? [];
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Row(mainAxisSize: MainAxisSize.min, children: [
+      appBar: AppBar(backgroundColor: const Color(0xfffff6ec), title: const Row(mainAxisSize: MainAxisSize.min, children: [
         RajuMark(size: 34), SizedBox(width: 10), Text('Raju'),
       ]), actions: [
         IconButton(tooltip: 'Sign out', onPressed: busy ? null : () => run(widget.onSignOut),
           icon: const Icon(Icons.logout)),
       ]),
-      body: SafeArea(child: RefreshIndicator(onRefresh: refresh, child: ListView(
+      body: FrontPageBackground(child: SafeArea(child: RefreshIndicator(onRefresh: refresh, child: ListView(
         physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(20),
         children: [
           if (busy) const LinearProgressIndicator(),
           if (error != null) ListTile(title: Text(error!), trailing: TextButton(onPressed: refresh, child: const Text('Retry'))),
-          if (dashboard != null && home == null)
-            FilledButton(onPressed: busy ? null : () => edit('Home'), child: const Text('Create family Home')),
           for (final item in urgent)
             Card(color: theme.colorScheme.errorContainer, child: Column(children: [
               ListTile(leading: const Icon(Icons.warning_amber_rounded),
@@ -194,18 +192,37 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                     child: const Text('Resolve')),
               ]),
             ])),
-          const LanguageOverview(),
-          if (home != null) ...[
-            Text(home['name'] as String, style: theme.textTheme.headlineMedium),
-            const SizedBox(height: 8),
-            Card(color: theme.colorScheme.secondaryContainer, child: ListTile(
-              leading: const Icon(Icons.schedule_outlined),
-              title: const Text('Evening update'),
-              subtitle: Text('Every day at ${home['digest']} IST'),
-              trailing: IconButton(tooltip: 'Edit Home', onPressed: busy ? null : () => edit('Home', home),
-                icon: const Icon(Icons.edit_outlined)),
+          if (dashboard != null && home == null)
+            FrostedPanel(child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Create your family home', style: theme.textTheme.headlineSmall?.copyWith(
+                  color: rajuTeal, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                const Text('Invite a parent and set up their first check-in.'),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: busy ? null : () => edit('Home'),
+                  icon: const Icon(Icons.home_outlined),
+                  label: const Text('Create family Home'),
+                ),
+              ]),
             )),
-            const SizedBox(height: 8),
+          if (home != null) ...[
+            FrostedPanel(child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 10, 14),
+              child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(home['name'] as String, style: theme.textTheme.headlineMedium?.copyWith(
+                    color: rajuTeal, fontWeight: FontWeight.w800, letterSpacing: -.6)),
+                  const SizedBox(height: 6),
+                  Text('Evening update at ${home['digest']} IST'),
+                ])),
+                IconButton(tooltip: 'Edit Home', onPressed: busy ? null : () => edit('Home', home),
+                  icon: const Icon(Icons.edit_outlined)),
+              ]),
+            )),
+            const SizedBox(height: 22),
             Text('Parents', style: theme.textTheme.titleLarge),
             const SizedBox(height: 10),
             if (members.isEmpty) const Padding(
@@ -284,8 +301,10 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
             if (!demo)
               TextButton(onPressed: busy ? null : () => run(widget.onNotifications), child: const Text('Enable evening alerts')),
           ],
+          const SizedBox(height: 16),
+          const LanguageOverview(),
         ],
-      ))),
+      )))),
     );
   }
 }
