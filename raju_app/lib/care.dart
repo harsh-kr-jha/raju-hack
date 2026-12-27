@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'theme.dart';
 
 String routineState(Object? state, {bool hindi = false}) => switch (state) {
   'draft' => 'Draft',
@@ -117,8 +118,7 @@ class _ConditionScreenState extends State<ConditionScreen> {
             children: [
               Text(name as String, style: theme.textTheme.headlineMedium),
               const SizedBox(height: 8),
-              const Text('Add the care instructions you want Raju to follow. Review each routine and send it for approval.'),
-              const SizedBox(height: 16),
+              const RajuNote('Tell me what to remind your parent about. They choose which routines to start.'),
               FilledButton.icon(
                 onPressed: busy || conditions == null ? null : addCondition,
                 icon: const Icon(Icons.add),
@@ -352,7 +352,7 @@ class _RoutineFormState extends State<_RoutineForm> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Ask for confirmation'),
-            subtitle: const Text('Let the parent reply to the reminder.'),
+            subtitle: const Text('I’ll ask how it went.'),
             value: askConfirmation,
             onChanged: (value) => setState(() => askConfirmation = value),
           ),
@@ -470,7 +470,8 @@ class _ParentRoutinesState extends State<ParentRoutines> {
             trailing: TextButton(onPressed: refresh, child: Text(tr('Reload', 'फिर देखें'))),
           ),
           if (routines?.isEmpty ?? false)
-            Text(tr('No routines yet.', 'अभी कोई दिनचर्या नहीं है।')),
+            RajuNote(tr('Your routines will show up here when they’re ready.',
+              'आपकी दिनचर्या तैयार होने पर यहाँ दिखेगी।')),
           if (!demo && (routines?.any((routine) => routine['state'] == 'active') ?? false))
             Align(
               alignment: Alignment.centerLeft,
@@ -549,16 +550,16 @@ class _ParentRoutineCardState extends State<_ParentRoutineCard> {
           if (state == 'proposed' && question.isNotEmpty) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(tr(
-              'Raju may send your text or voice reply to Sarvam to understand it.',
-              'जवाब समझने के लिए राजू आपका टेक्स्ट या आवाज़ Sarvam को भेज सकता है।',
+              'I may use Sarvam to understand your reply.',
+              'मैं आपका जवाब समझने के लिए Sarvam का इस्तेमाल कर सकता हूँ।',
             )),
           ),
           if (canShare)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('Share check-in results', 'जवाब का नतीजा साझा करें')),
-              subtitle: Text(tr('Your family can see your check-in status. Your chat stays private.',
-                'आपका परिवार जवाब का नतीजा देख सकता है। आपकी चैट निजी है।')),
+              subtitle: Text(tr('Share how this check-in went. Manage chat access in Family sharing.',
+                'इस रिमाइंडर का नतीजा साझा करें। चैट की अनुमति परिवार के साथ साझा करने की सेटिंग में बदलें।')),
               value: share,
               onChanged: widget.busy ? null : (value) => setState(() => share = value),
             ),

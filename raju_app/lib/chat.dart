@@ -739,8 +739,12 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(title: Row(mainAxisSize: MainAxisSize.min, children: [
         const RajuMark(size: 34),
-        const SizedBox(width: 10),
-        Text(tr('Raju', 'राजू')),
+        const SizedBox(width: 9),
+        Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Raju', 'राजू'), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(tr('AI companion', 'एआई साथी'), maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: rajuMuted)),
+        ])),
       ]), actions: [
         IconButton(onPressed: askForHelp, icon: const Icon(Icons.sos),
           tooltip: tr('Ask for help now', 'अभी मदद माँगें')),
@@ -751,13 +755,13 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
           icon: const Icon(Icons.event_note_outlined), tooltip: tr('Care goals', 'देखभाल के लक्ष्य')),
         IconButton(onPressed: settings, icon: const Icon(Icons.settings_outlined), tooltip: tr('Settings', 'सेटिंग्स')),
       ]),
-      body: SafeArea(child: Column(children: [
+      body: RajuBackdrop(child: SafeArea(child: Column(children: [
         if (proposedRoutines > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
             child: Card(color: Theme.of(context).colorScheme.secondaryContainer, child: ListTile(
               leading: const Icon(Icons.event_available_outlined),
-              title: Text(tr('Review your care plan', 'अपनी नई देखभाल योजना देखें')),
+              title: Text(tr('New reminders to review', 'नए रिमाइंडर देखें')),
               trailing: const Icon(Icons.chevron_right),
               onTap: openGoals,
             )),
@@ -883,7 +887,7 @@ class _ChatState extends State<Chat> with WidgetsBindingObserver {
             ])),
           ),
         ],
-      ])),
+      ]))),
     );
   }
 }

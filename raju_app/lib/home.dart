@@ -164,13 +164,13 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final urgent = dashboard?['incidents'] as List? ?? [];
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(backgroundColor: const Color(0xfffff6ec), title: const Row(mainAxisSize: MainAxisSize.min, children: [
-        RajuMark(size: 34), SizedBox(width: 10), Text('Raju'),
+      appBar: AppBar(title: const Row(mainAxisSize: MainAxisSize.min, children: [
+        RajuMark(size: 34), SizedBox(width: 10), Text('Family home'),
       ]), actions: [
         IconButton(tooltip: 'Sign out', onPressed: busy ? null : () => run(widget.onSignOut),
           icon: const Icon(Icons.logout)),
       ]),
-      body: FrontPageBackground(child: SafeArea(child: RefreshIndicator(onRefresh: refresh, child: ListView(
+      body: RajuBackdrop(child: SafeArea(child: RefreshIndicator(onRefresh: refresh, child: ListView(
         physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(20),
         children: [
           if (busy) const LinearProgressIndicator(),
@@ -197,9 +197,9 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
               padding: const EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('Create your family home', style: theme.textTheme.headlineSmall?.copyWith(
-                  color: rajuTeal, fontWeight: FontWeight.w700)),
+                  color: rajuInk, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                const Text('Invite your parent. I’ll check in about their day and pass along what they choose to share.'),
+                const Text('Invite your parent. I’ll check in and share the updates they choose.'),
                 const SizedBox(height: 18),
                 FilledButton.icon(
                   onPressed: busy ? null : () => edit('Home'),
@@ -214,7 +214,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
               child: Row(children: [
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(home['name'] as String, style: theme.textTheme.headlineMedium?.copyWith(
-                    color: rajuTeal, fontWeight: FontWeight.w800, letterSpacing: -.6)),
+                    color: rajuInk, fontWeight: FontWeight.w800, letterSpacing: -.6)),
                   const SizedBox(height: 6),
                   Text('Evening updates at ${home['digest']} IST'),
                 ])),

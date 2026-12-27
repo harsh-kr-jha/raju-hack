@@ -23,7 +23,7 @@ class WelcomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      body: FrontPageBackground(
+      body: RajuBackdrop(
         child: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -33,16 +33,18 @@ class WelcomePage extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const RajuMark(size: 36),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text('Raju', style: theme.textTheme.titleLarge?.copyWith(
-                        color: rajuTeal,
-                        fontWeight: FontWeight.w800,
-                      ))),
+                      const RajuMark(),
+                      const SizedBox(width: 11),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Raju', style: theme.textTheme.titleLarge?.copyWith(
+                          color: rajuInk, fontWeight: FontWeight.w800, height: 1.05)),
+                        Text('AI companion', style: theme.textTheme.labelMedium?.copyWith(
+                          color: rajuMuted)),
+                      ])),
                       TextButton.icon(
                         onPressed: () => showChatLanguages(context),
                         icon: const Icon(Icons.language_rounded, size: 19),
-                        label: const Text('Languages'),
+                        label: Text('${ChatLanguage.all.length} languages'),
                       ),
                     ],
                   ),
@@ -63,7 +65,7 @@ class WelcomePage extends StatelessWidget {
                   Text(
                     'Hi, I’m Raju.',
                     style: theme.textTheme.displaySmall?.copyWith(
-                      color: const Color(0xff192f32),
+                      color: rajuInk,
                       fontSize: 39,
                       fontWeight: FontWeight.w800,
                       height: 1.04,
@@ -71,12 +73,15 @@ class WelcomePage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 9),
-                  Text('Your AI companion for meals, walks, and how you’re feeling.',
-                    style: theme.textTheme.bodyLarge?.copyWith(color: const Color(0xff485c5b))),
+                  Text('I speak your language.', style: theme.textTheme.titleMedium?.copyWith(
+                    color: const Color(0xff313958), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text('Thanks to Sarvam AI', style: theme.textTheme.bodySmall?.copyWith(
+                    color: rajuMuted)),
                   const SizedBox(height: 20),
                   _RoleCard(
                     icon: Icons.favorite_border_rounded,
-                    tint: const Color(0xfff9dfd4),
+                    tint: rajuLavender,
                     title: 'For my parent',
                     subtitle: 'I’ll check in and share the updates they choose.',
                     onTap: busy ? null : onCaretaker,
@@ -84,9 +89,9 @@ class WelcomePage extends StatelessWidget {
                   const SizedBox(height: 10),
                   _RoleCard(
                     icon: Icons.chat_bubble_outline_rounded,
-                    tint: const Color(0xffd8ece7),
+                    tint: rajuMint,
                     title: 'For me',
-                    subtitle: 'Chat with me anytime about your day and your health.',
+                    subtitle: 'Talk to me anytime about your day.',
                     onTap: busy ? null : onReceiver,
                   ),
                   const SizedBox(height: 4),
@@ -135,11 +140,11 @@ class _RoleCard extends StatelessWidget {
         width: 45,
         height: 45,
         decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(15)),
-        child: Icon(icon, size: 24, color: rajuTeal),
+        child: Icon(icon, size: 24, color: rajuAccent),
       ),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
       subtitle: Text(subtitle),
-      trailing: const Icon(Icons.arrow_forward_rounded, size: 21, color: rajuTeal),
+      trailing: const Icon(Icons.arrow_forward_rounded, size: 21, color: rajuAccent),
       onTap: onTap,
       enabled: onTap != null,
     ),

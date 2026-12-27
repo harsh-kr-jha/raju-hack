@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'theme.dart';
 import 'wellbeing.dart';
 
 class FamilyReportPage extends StatefulWidget {
@@ -102,8 +103,7 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
     final timeline = [...(report?['timeline'] as List? ?? []), ...older];
     final parentName = widget.parent['name'] as String;
     return Scaffold(
-      backgroundColor: wellbeingPaper,
-      appBar: AppBar(backgroundColor: wellbeingPaper, surfaceTintColor: Colors.transparent,
+      appBar: AppBar(
         title: const Text('Wellbeing'), actions: [
           IconButton(tooltip: 'Update now', onPressed: loading ? null : () => load(update: true),
             icon: const Icon(Icons.refresh_rounded)),
@@ -112,7 +112,7 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
         if (loading) const LinearProgressIndicator(minHeight: 2),
         if (error != null) ListTile(title: Text(error!), trailing: TextButton(
           onPressed: loading ? null : () => load(), child: const Text('Retry'))),
-        Text(parentName, style: const TextStyle(color: Color(0xFF2F332A), fontSize: 33,
+        Text(parentName, style: const TextStyle(color: rajuInk, fontSize: 33,
           height: 1.12, fontWeight: FontWeight.w800, letterSpacing: -1.2)),
         if (data?['enabled'] == false)
           const Padding(padding: EdgeInsets.only(top: 14),
@@ -126,9 +126,9 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
                 labelPadding: const EdgeInsets.symmetric(horizontal: 1),
                 showCheckmark: false,
                 selected: period == value,
-                selectedColor: const Color(0xFFE5EBDD),
-                side: const BorderSide(color: Color(0xFFE9DDCF)),
-                backgroundColor: const Color(0xFFFFFCF6),
+                selectedColor: rajuLavender,
+                side: const BorderSide(color: rajuLine),
+                backgroundColor: Colors.white,
                 onSelected: loading ? null : (_) {
                   if (period == value) return;
                   setState(() { period = value; answer = null; data = {...data!, 'report': null}; });
@@ -139,14 +139,14 @@ class _FamilyReportPageState extends State<FamilyReportPage> {
           const SizedBox(height: 8),
           if (report?['partial'] == true)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(data?['analysis_available'] == false
-              ? 'Shared messages are waiting for analysis. Sarvam is disabled.'
-              : 'Some reports are still being processed.',
-              style: const TextStyle(color: Color(0xFF656455), fontSize: 12))),
+              ? 'New summaries need Sarvam enabled.'
+              : 'I’m still putting some updates together.',
+              style: const TextStyle(color: rajuMuted, fontSize: 12))),
           if (dashboard != null) WellbeingSections(stats: dashboard, goals: report?['goals'] as List? ?? []),
           const SizedBox(height: 18),
-          Card(color: const Color(0xFFFFFCF6), elevation: 0, margin: EdgeInsets.zero,
+          Card(color: Colors.white, elevation: 0, margin: EdgeInsets.zero,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20),
-              side: const BorderSide(color: Color(0xFFECE0D2))),
+              side: const BorderSide(color: rajuLine)),
             child: ExpansionTile(
               shape: const Border(),
               collapsedShape: const Border(),
@@ -232,6 +232,8 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
       if (data == null && !busy)
         TextButton(onPressed: load, child: Text(tr('Retry', 'फिर कोशिश करें'))),
       if (data != null) ...[
+        RajuNote(tr('You choose what I share with your family.',
+          'मैं परिवार से क्या साझा करूँ, यह आप तय करते हैं।')),
         Text(tr('Caretaker · ${data!['recipient']}', 'देखभाल करने वाले · ${data!['recipient']}')),
         SwitchListTile(
           title: Text(tr('Share full chat and attachments', 'पूरी चैट और फ़ाइलें साझा करें')),
@@ -240,15 +242,15 @@ class _FamilySharingPageState extends State<FamilySharingPage> {
             'अपनी बातचीत और नई फ़ोटो और आवाज़ के संदेश देखभाल करने वाले के साथ साझा करें।')),
           value: shareChat, onChanged: busy ? null : (value) => setState(() => shareChat = value)),
         SwitchListTile(title: Text(tr('Detailed summaries', 'विस्तृत सारांश')),
-          subtitle: Text(tr('Allow Raju to use Sarvam to summarize your chats, including everyday conversations.',
-            'रोज़मर्रा की बातचीत समेत आपकी चैट का सार बनाने के लिए राजू Sarvam का इस्तेमाल कर सकता है।')),
+          subtitle: Text(tr('Let me use Sarvam to turn our chats into family updates.',
+            'मुझे Sarvam की मदद से हमारी बातचीत का सार परिवार को भेजने दें।')),
           value: detailed, onChanged: busy ? null : (value) => setState(() => detailed = value)),
         if (detailed)
           SwitchListTile(title: Text(tr('Include earlier chats', 'पुरानी चैट शामिल करें')),
             value: history, onChanged: busy ? null : (value) => setState(() => history = value)),
         SwitchListTile(title: Text(tr('Urgent alerts from chat', 'चैट से ज़रूरी अलर्ट')),
-          subtitle: Text(tr('Allow Raju to notify your caretaker when you ask them to call right away.',
-            'तुरंत फ़ोन करने के अनुरोध पर राजू देखभाल करने वाले को सूचित कर सकता है।')),
+          subtitle: Text(tr('I’ll alert your caretaker if you ask for a call right away.',
+            'अगर आप तुरंत फ़ोन करने को कहें, तो मैं देखभाल करने वाले को बताऊँगा।')),
           value: urgent, onChanged: busy ? null : (value) => setState(() => urgent = value)),
         FilledButton(onPressed: busy ? null : () => run(() async {
           await widget.api.call('/me/family-sharing', method: 'PUT',

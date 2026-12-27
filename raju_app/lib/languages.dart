@@ -28,10 +28,9 @@ Future<String?> showChatLanguages(BuildContext context, {String? selected}) =>
   showModalBottomSheet<String>(context: context, showDragHandle: true, isScrollControlled: true,
     useSafeArea: true, builder: (context) => FractionallySizedBox(heightFactor: .8,
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 20), children: [
-        Text('Chat languages', style: Theme.of(context).textTheme.headlineSmall),
+        Text('Chat in your language', style: Theme.of(context).textTheme.headlineSmall),
         const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(
-          'Type or speak in any of these languages with live Sarvam. For read-aloud, '
-          'Raju uses Bulbul where available and can use a compatible Android voice.')),
+          'Type or talk with Sarvam AI. For read-aloud, Raju uses Bulbul or an Android voice.')),
         for (final language in ChatLanguage.all)
           ListTile(
             title: Text(language.label),
@@ -51,8 +50,8 @@ class LanguageOverview extends StatelessWidget {
     final voices = ChatLanguage.all.where((language) => language.bulbul).length;
     return Card(color: theme.colorScheme.secondaryContainer, child: ListTile(
       leading: const Icon(Icons.translate_outlined),
-      title: Text('Care check-ins in ${ChatLanguage.all.length} languages'),
-      subtitle: Text('Type or speak in your language with Sarvam. Bulbul reads messages aloud in $voices languages.'),
+      title: Text('Raju speaks ${ChatLanguage.all.length} languages'),
+      subtitle: Text('Thanks to Sarvam AI. Bulbul reads aloud in $voices languages.'),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => showChatLanguages(context),
     ));

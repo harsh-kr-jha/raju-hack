@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'care.dart' show routineState;
+import 'theme.dart';
 
 const goalKinds = ['meal', 'medicine', 'supplement', 'physical', 'mood', 'change'];
 
@@ -198,10 +199,7 @@ class _GoalSetupState extends State<GoalSetup> {
                 title: Text(message!), trailing: TextButton(onPressed: refresh, child: const Text('Retry')),
               ),
               if (goals?.isEmpty ?? false)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('Tell Raju what’s going on. Review the goals it suggests before sending them to your parent.'),
-                ),
+                const RajuNote('Tell me what you’re noticing. I’ll suggest a check-in for you to review.'),
               for (final goal in goals ?? const <Json>[])
                 _goalCard(goal),
               OutlinedButton.icon(
@@ -293,7 +291,7 @@ class _GoalNotePageState extends State<GoalNotePage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text('A goal for ${widget.parentName}')),
     body: SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [
-      Text('What’s going on?', style: Theme.of(context).textTheme.titleLarge),
+      const RajuNote('What would you like me to check in about?'),
       const SizedBox(height: 8),
       TextField(controller: note, enabled: !loading, minLines: 3, maxLines: 6, maxLength: 1200,
         textCapitalization: TextCapitalization.sentences,
@@ -301,7 +299,7 @@ class _GoalNotePageState extends State<GoalNotePage> {
           hintText: 'Mum has been constipated and has an existing evening isabgol routine.',
           alignLabelWithHint: true,
         )),
-      const Text('Raju may send this note to Sarvam to suggest a goal.'),
+      const Text('I may use Sarvam to draft a suggestion.'),
       const SizedBox(height: 12),
       ValueListenableBuilder<TextEditingValue>(
         valueListenable: note,
@@ -526,7 +524,7 @@ class _GoalFormState extends State<GoalForm> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Quiet hours'),
-              subtitle: const Text('Raju avoids asking during these hours.'),
+              subtitle: const Text('I’ll give your parent some quiet time.'),
               value: quietEnabled,
               onChanged: saving ? null : (value) => setState(() => quietEnabled = value),
             ),
@@ -679,7 +677,8 @@ class _ParentGoalsState extends State<ParentGoals> {
           if (goals?.isEmpty ?? false)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text(tr('No goals to review yet.', 'अभी कोई लक्ष्य नहीं है।')),
+              child: RajuNote(tr('I’ll show new check-ins here for you to review.',
+                'नए चेक-इन आपकी मंज़ूरी के लिए यहाँ दिखेंगे।')),
             ),
           for (final goal in goals ?? const <Json>[])
             _ParentGoalCard(
@@ -789,16 +788,16 @@ class _ParentGoalCardState extends State<_ParentGoalCard> {
               Text(tr('Source • ${goal['source']}', 'स्रोत • ${goal['source']}')),
             if (state == 'proposed')
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(tr(
-                'Raju may use Sarvam to understand your reply. You decide whether to share results.',
-                'राजू आपका जवाब समझने के लिए Sarvam का इस्तेमाल कर सकता है। नतीजे साझा करना आपके हाथ में है।',
+                'I may use Sarvam to understand your reply. You choose who sees the result.',
+                'मैं आपका जवाब समझने के लिए Sarvam का इस्तेमाल कर सकता हूँ। नतीजा किसे दिखे, यह आप तय करें।',
               ))),
             if ((state == 'proposed' || state == 'active') && allowed)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(tr('Share results with my family', 'नतीजे परिवार से साझा करें')),
                 subtitle: Text(tr(
-                  'Your family sees the check-in status. Your messages and recordings stay private.',
-                  'परिवार पूछताछ की स्थिति देख सकता है। आपके संदेश और रिकॉर्डिंग निजी रहती हैं।',
+                  'Share how this check-in went. Manage chat access in Family sharing.',
+                  'इस चेक-इन का नतीजा साझा करें। चैट की अनुमति परिवार के साथ साझा करने की सेटिंग में बदलें।',
                 )),
                 value: sharing,
                 onChanged: widget.loading ? null : (value) => setState(() => sharing = value),
@@ -930,7 +929,8 @@ class _ParentPreferencesState extends State<ParentPreferences> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(tr('Read new questions aloud', 'नए सवाल बोलकर सुनाएँ')),
-          subtitle: Text(tr('Plays when the chat is open.', 'चैट खुली होने पर सुनाई देगा।')),
+          subtitle: Text(tr('I’ll read my questions when our chat is open.',
+            'हमारी चैट खुली होगी तो मैं अपने सवाल पढ़कर सुनाऊँगा।')),
           value: preferences!['read_aloud'] == true,
           onChanged: busy ? null : (value) => setValue('read_aloud', value),
         ),

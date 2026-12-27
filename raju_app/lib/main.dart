@@ -196,8 +196,10 @@ class _RajuState extends State<Raju> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Raju')),
-      body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
+      appBar: AppBar(title: const Row(children: [
+        RajuMark(size: 34), SizedBox(width: 10), Text('Raju'),
+      ])),
+      body: RajuBackdrop(child: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
         if (profile != null && role == 'receiver')
           if (member != null)
             JoinHome(key: ValueKey(member['owner']), member: member, busy: busy,
@@ -250,7 +252,7 @@ class _RajuState extends State<Raju> {
         ],
         if (busy) const LinearProgressIndicator(),
         if (problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(problem!)),
-      ])),
+      ]))),
     );
   }
 }

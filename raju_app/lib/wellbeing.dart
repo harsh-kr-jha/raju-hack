@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'theme.dart';
 
-const wellbeingPaper = Color(0xFFFFF8EE);
-const _ink = Color(0xFF2F332A);
-const _muted = Color(0xFF656455);
-const _line = Color(0xFFECE0D2);
-const _cream = Color(0xFFFFFCF6);
-const _forest = Color(0xFF293D32);
+const _ink = rajuInk;
+const _muted = rajuMuted;
+const _line = rajuLine;
+const _cream = Colors.white;
 
 const _styles = <String, (IconData, Color, Color)>{
   'physical': (Icons.favorite_border_rounded, Color(0xFF9A4C38), Color(0xFFF8E3D7)),
@@ -60,7 +59,7 @@ class WellbeingSections extends StatelessWidget {
           _Notice(icon: Icons.chat_bubble_outline_rounded, title: 'Recent change · ${_date(notable['at'] as String)}',
             detail: notable['detail'] as String),
       ],
-      const _SectionTitle('Wellbeing trends', sub: 'From shared conversations'),
+      const _SectionTitle('How they’ve been', sub: 'From shared conversations'),
       LayoutBuilder(builder: (context, box) {
         final width = (box.maxWidth - 12) / 2;
         return Wrap(spacing: 12, runSpacing: 12, children: [
@@ -93,13 +92,13 @@ class WellbeingSections extends StatelessWidget {
       ],
       if (starter != null) ...[
         const SizedBox(height: 20),
-        Container(decoration: _panel(color: const Color(0xFFF4E8D6)), padding: const EdgeInsets.all(17),
+        Container(decoration: _panel(color: rajuLavender), padding: const EdgeInsets.all(17),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Row(children: [
-              Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFF87523A), size: 18),
+              RajuMark(size: 24),
               SizedBox(width: 8),
-              Text('ON YOUR NEXT CALL', style: TextStyle(color: Color(0xFF87523A),
-                fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.5)),
+              Text('On your next call', style: TextStyle(color: rajuAccent,
+                fontSize: 13, fontWeight: FontWeight.w700)),
             ]),
             const SizedBox(height: 8),
             Text(starter, style: const TextStyle(color: _ink, fontSize: 19, height: 1.25, fontWeight: FontWeight.w600)),
@@ -139,26 +138,26 @@ class _Overview extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(19, 18, 16, 16),
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(23), gradient: const LinearGradient(
         begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [_forest, Color(0xFF435841)],
+        colors: [rajuInk, rajuAccent],
       )),
       child: Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${_date(stats['start'] as String)} – ${_date(stats['end'] as String)}',
-            style: const TextStyle(color: Color(0xFFE4DDC5), fontSize: 12, fontWeight: FontWeight.w600)),
+            style: const TextStyle(color: rajuLavender, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Text(covered == 0 ? 'No reports yet' : '$reportDays of $periodDays days',
-            style: const TextStyle(color: Color(0xFFFFF7E8), fontSize: 27, fontWeight: FontWeight.w700,
+            style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.w700,
               letterSpacing: -.9, height: 1.1)),
           const SizedBox(height: 6),
           Text(covered == 0 ? 'Shared updates appear here' : 'With shared wellbeing reports',
-            style: const TextStyle(color: Color(0xFFE9E3D1), fontSize: 12)),
+            style: const TextStyle(color: rajuLavender, fontSize: 12)),
         ])),
         Tooltip(message: 'Areas with reports', child: Wrap(spacing: 4, runSpacing: 4, children: [
           for (final metric in metrics)
             Container(width: 9, height: 32, decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(9),
               color: (metric['reported_days'] as int? ?? 0) > 0
-                ? _styles[metric['key']]!.$3 : const Color(0xFF657664),
+                ? _styles[metric['key']]!.$3 : const Color(0xFF817AB5),
             )),
         ])),
       ]),
