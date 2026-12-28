@@ -130,10 +130,10 @@ class RajuMark extends StatelessWidget {
         child: SizedBox.square(
           dimension: size,
           child: Transform.scale(
-            scale: 1.85,
+            scale: 1.36,
             alignment: Alignment.topCenter,
             child: Padding(
-              padding: EdgeInsets.only(top: size * .06),
+              padding: EdgeInsets.only(top: size * .03),
               child: Image.asset(rajuMascotAsset, fit: BoxFit.contain),
             ),
           ),
