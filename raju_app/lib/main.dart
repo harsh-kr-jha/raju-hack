@@ -39,12 +39,22 @@ class Raju extends StatefulWidget {
   State<Raju> createState() => _RajuState();
 }
 
+enum HomeEntry {
+  buildHome('build_home', 'Build Home'),
+  enterHome('enter_home', 'Enter into a Home');
+
+  const HomeEntry(this.apiValue, this.title);
+  final String apiValue, title;
+}
+
 class _RajuState extends State<Raju> {
   final api = Api();
   final phone = TextEditingController();
   final code = TextEditingController();
   Json? profile;
-  String? role, verification, problem, registeredToken;
+  HomeEntry? entry;
+  String? verification, problem, registeredToken;
+  int verificationAttempt = 0;
   bool busy = false;
   StreamSubscription<String>? tokenRefresh;
 
@@ -75,13 +85,42 @@ class _RajuState extends State<Raju> {
   }
 
   Future<void> load() async {
-    final data = await api.call('/me');
-    if (!mounted) return;
+    final initialEntry = entry;
+    var selected = initialEntry;
+    if (selected == null) {
+      final account = await api.call('/me');
+      final ownsHome = account['home'] != null;
+      final hasFamilyInvite = account['member'] != null;
+      if (ownsHome == hasFamilyInvite) return;
+      selected = ownsHome ? HomeEntry.buildHome : HomeEntry.enterHome;
+    }
+    final data = await api.call('/me?entry=${selected.apiValue}');
+    if (data['entry'] != selected.apiValue) {
+      throw Exception('Home sign-in is unavailable on this server. Try again later.');
+    }
+    if (!mounted || entry != initialEntry) return;
     setState(() {
       profile = data;
-      role = data['member'] != null && (role != 'taker' || data['home'] == null)
-          ? 'receiver'
-          : data['home'] != null && role != 'receiver' ? 'taker' : role;
+      entry = selected;
+    });
+  }
+
+  void selectEntry(HomeEntry selected) {
+    setState(() {
+      entry = selected;
+      problem = null;
+    });
+    if (api.signedIn) run(load);
+  }
+
+  void showEntryChoices() {
+    setState(() {
+      verificationAttempt++;
+      profile = null;
+      entry = null;
+      verification = null;
+      problem = null;
+      code.clear();
     });
   }
 
@@ -127,13 +166,10 @@ class _RajuState extends State<Raju> {
     }
     api.demoPhone = null;
     if (!mounted) return;
+    showEntryChoices();
     setState(() {
-      profile = null;
-      role = null;
-      verification = null;
       registeredToken = null;
       phone.clear();
-      code.clear();
     });
   }
 
@@ -152,56 +188,67 @@ class _RajuState extends State<Raju> {
       }
       return;
     }
+    final attempt = ++verificationAttempt;
+    bool current() => mounted && verificationAttempt == attempt;
     await FirebaseAuth.instance.verifyPhoneNumber(
       phoneNumber: number,
       verificationCompleted: (credential) async {
-        if (!mounted) return;
+        if (!current() || api.signedIn) return;
         try {
           await FirebaseAuth.instance.signInWithCredential(credential);
-          await load();
+          if (current()) await load();
         } catch (error) {
-          if (mounted) setState(() => problem = errorText(error));
+          if (current()) setState(() => problem = errorText(error));
         }
       },
       verificationFailed: (error) {
-        if (mounted) setState(() => problem = errorText(error));
+        if (current()) setState(() => problem = errorText(error));
       },
       codeSent: (id, _) {
-        if (mounted) setState(() => verification = id);
+        if (current() && !api.signedIn) setState(() => verification = id);
       },
       codeAutoRetrievalTimeout: (id) {
-        if (mounted && profile == null) setState(() => verification ??= id);
+        if (current() && !api.signedIn) setState(() => verification ??= id);
       },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final selected = entry;
+    final state = profile?['state'];
     final member = profile?['member'] as Json?;
-    if (profile != null && role == 'taker') {
+    if (selected == HomeEntry.buildHome && (state == 'create_home' || state == 'ready')) {
       return CareHome(api: api, onSignOut: signOut, onNotifications: notifications);
     }
-    if (profile != null && role == 'receiver' && member?['state'] == 'active' &&
-        member?['share_chat'] != null) {
-      return Chat(api: api, member: member!, onSignOut: signOut, onChanged: load,
+    if (selected == HomeEntry.enterHome && state == 'ready' && member != null) {
+      return Chat(api: api, member: member, onSignOut: signOut, onChanged: load,
         onNotifications: notifications);
     }
-    if (role == null) {
+    if (selected == null) {
       return WelcomePage(
         busy: busy,
         problem: problem,
-        onCaretaker: () => setState(() => role = 'taker'),
-        onReceiver: () => setState(() => role = 'receiver'),
-        onRetry: api.signedIn && profile == null ? () => run(load) : null,
+        onBuildHome: () => selectEntry(HomeEntry.buildHome),
+        onEnterHome: () => selectEntry(HomeEntry.enterHome),
+        onRetry: api.signedIn && problem != null ? () => run(load) : null,
+        onSignOut: api.signedIn ? () => run(signOut) : null,
       );
     }
+    final isParent = selected == HomeEntry.enterHome;
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Row(children: [
-        RajuMark(size: 34), SizedBox(width: 10), Text('Raju'),
-      ])),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const BackButtonIcon(),
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          onPressed: busy ? null : showEntryChoices,
+        ),
+        title: Text(selected.title),
+      ),
       body: RajuBackdrop(child: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
-        if (profile != null && role == 'receiver')
-          if (member != null)
+        if (isParent && profile != null)
+          if (state == 'confirm_membership' && member != null)
             JoinHome(key: ValueKey(member['owner']), member: member, busy: busy,
               onJoin: (accept, reminders, sharing) => run(() async {
               await api.call('/membership', method: 'PUT',
@@ -212,26 +259,40 @@ class _RajuState extends State<Raju> {
               if (accept && reminders) await notifications();
             }), onSignOut: () => run(signOut))
           else ...[
-            const Text('Ask your family to invite this number so we can start chatting.'),
-            FilledButton(onPressed: busy ? null : () => run(load), child: const Text('Check for invite')),
-            TextButton(onPressed: () => run(signOut), child: const Text('Sign out')),
+            Text('Waiting for your invitation', style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 12),
+            Text("Ask your family to invite ${profile!['phone']} to their Raju home."),
+            const SizedBox(height: 20),
+            FilledButton(onPressed: busy ? null : () => run(load),
+              child: const Text('Check for invitation')),
+            TextButton(onPressed: busy ? null : () => run(signOut),
+              child: const Text('Use a different mobile number')),
           ]
         else ...[
-          Text(role == 'receiver' ? 'Let’s get to know each other' : 'Let’s help your parent',
-            style: Theme.of(context).textTheme.headlineSmall),
+          Text(isParent ? 'Sign in to talk to Raju' : 'Set up a home for your parents',
+            style: theme.textTheme.headlineSmall),
           const SizedBox(height: 12),
-          TextField(controller: phone, keyboardType: TextInputType.phone,
-            enabled: verification == null, decoration: InputDecoration(
-              labelText: role == 'receiver' ? 'Mobile number · मोबाइल नंबर' : 'Your mobile number',
-              hintText: demo ? '+15550100102' : '+91')),
-          const SizedBox(height: 12),
-          if (!demo)
-            const Text('Google uses your number to send a sign-in code and prevent abuse.'),
-          if (verification != null)
-            TextField(controller: code, keyboardType: TextInputType.number,
-              autofillHints: const [AutofillHints.oneTimeCode],
-              decoration: const InputDecoration(labelText: 'SMS code · एसएमएस कोड')),
-          const SizedBox(height: 12),
+          if (!api.signedIn) ...[
+            Text(isParent
+              ? 'Use the mobile number your family invited.'
+              : 'Use your own mobile number. You’ll add your parents’ numbers after signing in.'),
+            const SizedBox(height: 16),
+            TextField(controller: phone, keyboardType: TextInputType.phone,
+              autofillHints: const [AutofillHints.telephoneNumber],
+              enabled: !busy && verification == null, decoration: InputDecoration(
+                labelText: isParent ? 'Mobile number · मोबाइल नंबर' : 'Your mobile number',
+                hintText: demo ? (isParent ? '+15550100102' : '+15550100101') : '+91')),
+            const SizedBox(height: 12),
+            if (!demo)
+              const Text('Google uses your number to send a sign-in code and prevent abuse.'),
+            if (verification != null) ...[
+              const SizedBox(height: 12),
+              TextField(controller: code, keyboardType: TextInputType.number,
+                enabled: !busy, autofillHints: const [AutofillHints.oneTimeCode],
+                decoration: const InputDecoration(labelText: 'SMS code · एसएमएस कोड')),
+            ],
+            const SizedBox(height: 12),
+          ],
           FilledButton(onPressed: busy ? null : () => run(() async {
             if (api.signedIn) {
               await load();
@@ -244,11 +305,11 @@ class _RajuState extends State<Raju> {
             }
           }), child: Text(api.signedIn ? 'Retry connection'
             : demo ? 'Continue' : verification == null ? 'Send SMS code' : 'Verify code')),
-          if (verification != null)
+          if (verification != null && !api.signedIn)
             TextButton(onPressed: busy ? null : () => run(requestCode), child: const Text('Resend code')),
-          TextButton(onPressed: busy ? null : () => setState(() {
-            role = null; verification = null; problem = null;
-          }), child: const Text('Back')),
+          if (api.signedIn)
+            TextButton(onPressed: busy ? null : () => run(signOut),
+              child: const Text('Use a different mobile number')),
         ],
         if (busy) const LinearProgressIndicator(),
         if (problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(problem!)),
@@ -276,11 +337,19 @@ class _JoinHomeState extends State<JoinHome> {
   Widget build(BuildContext context) {
     final hindi = widget.member['language'] == 'hi';
     final invited = widget.member['state'] == 'invited';
-    final recipient = '${widget.member['home_name']} (${widget.member['owner']})';
+    final homeName = widget.member['home_name'];
+    final recipient = '$homeName (${widget.member['owner']})';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(hindi ? '$recipient के साथ क्या साझा करें?' : 'What would you like to share with $recipient?',
+      Text(invited
+        ? (hindi ? '$homeName में जुड़ें' : 'Join $homeName')
+        : (hindi ? '$recipient के साथ क्या साझा करें?' : 'What would you like to share with $recipient?'),
         style: Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height: 12),
+      if (invited) ...[
+        Text(hindi ? '${widget.member['owner']} ने आपको बुलाया है।'
+          : 'You were invited by ${widget.member['owner']}.'),
+        const SizedBox(height: 12),
+      ],
       Text(hindi
         ? 'अगर आप अनुमति दें, तो वे आपकी चैट, खाने और बातचीत के सारांश, और अब से भेजी गई फ़ोटो और आवाज़ के संदेश देख सकेंगे। आप बाद में सेटिंग्स में इसे बदल सकते हैं।'
         : 'If you agree, they can read our chats and summaries, and open photos or voice notes you send from now on. You can change this in Settings.'),

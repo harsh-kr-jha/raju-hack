@@ -9,6 +9,7 @@ const rajuPaper = Color(0xfff6f7fc);
 const rajuLine = Color(0xffd9ddee);
 const rajuLavender = Color(0xffece6ff);
 const rajuMint = Color(0xffd7f2eb);
+const rajuMascotAsset = 'assets/raju_mascot.webp';
 
 class RajuBackdrop extends StatelessWidget {
   const RajuBackdrop({super.key, required this.child});
@@ -123,47 +124,23 @@ class RajuMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(
-          center: Alignment(-.55, -.75),
-          radius: 1.35,
-          colors: [Color(0xffbfb5ff), Color(0xff6a65c4), Color(0xff29305d)],
-          stops: [0, .49, 1],
+    child: ClipOval(
+      child: ColoredBox(
+        color: rajuLavender,
+        child: SizedBox.square(
+          dimension: size,
+          child: Transform.scale(
+            scale: 1.85,
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: EdgeInsets.only(top: size * .06),
+              child: Image.asset(rajuMascotAsset, fit: BoxFit.contain),
+            ),
+          ),
         ),
-        border: Border.fromBorderSide(BorderSide(color: Color(0xffd9d2ff))),
-        boxShadow: [BoxShadow(color: Color(0x407970d7), blurRadius: 13, offset: Offset(0, 4))],
-      ),
-      child: SizedBox.square(
-        dimension: size,
-        child: const CustomPaint(painter: _RajuFace()),
       ),
     ),
   );
-}
-
-class _RajuFace extends CustomPainter {
-  const _RajuFace();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final scale = size.shortestSide / 44;
-    final ink = Paint()..color = const Color(0xfff6fcff);
-    canvas.drawCircle(center + const Offset(-5, -2) * scale, 1.65 * scale, ink);
-    canvas.drawCircle(center + const Offset(5, -2) * scale, 1.65 * scale, ink);
-    final smile = Path()
-      ..moveTo(center.dx - 4 * scale, center.dy + 3 * scale)
-      ..quadraticBezierTo(center.dx, center.dy + 8 * scale, center.dx + 4 * scale, center.dy + 3 * scale);
-    canvas.drawPath(smile, ink
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.55 * scale
-      ..strokeCap = StrokeCap.round);
-  }
-
-  @override
-  bool shouldRepaint(covariant _RajuFace oldDelegate) => false;
 }
 
 class RajuNote extends StatelessWidget {

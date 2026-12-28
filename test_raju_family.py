@@ -67,6 +67,34 @@ class FamilyTest(TestCase):
         self.assertEqual((member["state"], member["share_chat"], member["sharing"]), ("active", 0, 0))
         self.request("GET", f"/home/members/{parent}/chat", pilot.CARETAKER, status=404)
 
+    def test_build_and_enter_home_have_distinct_states_and_permissions(self):
+        parent = "+15550100104"
+        build = "/me?entry=build_home"
+        enter = "/me?entry=enter_home"
+        self.assertEqual(self.request("GET", build, pilot.CARETAKER)["state"], "ready")
+        self.assertEqual(self.request("GET", enter, pilot.CARETAKER)["state"], "waiting_for_invite")
+        self.assertEqual(self.request("GET", build, parent)["state"], "create_home")
+        self.assertEqual(self.request("GET", enter, parent)["state"], "waiting_for_invite")
+
+        invite = {"phone": parent, "name": "Dad", "language": "en"}
+        self.request("POST", "/home/invites", parent, {**invite, "phone": pilot.OTHER}, status=404)
+        self.request("POST", "/home/invites", pilot.CARETAKER, invite)
+        parent_entry = self.request("GET", enter, parent)
+        self.assertEqual(parent_entry["state"], "confirm_membership")
+        self.assertEqual(parent_entry["member"]["owner"], pilot.CARETAKER)
+        self.assertNotIn("home", parent_entry)
+        self.assertNotIn("member", self.request("GET", build, parent))
+        self.request("GET", "/chat", parent, status=404)
+        self.request("GET", "/home", parent, status=404)
+
+        self.request("PUT", "/membership", parent, {
+            "reminders": False, "sharing": False, "share_chat": False, "owner": pilot.CARETAKER,
+        })
+        self.assertEqual(self.request("GET", enter, parent)["state"], "ready")
+        self.request("GET", "/chat", parent)
+        self.request("GET", "/home", parent, status=404)
+        self.assertEqual(len(self.request("GET", "/home", pilot.CARETAKER)["members"]), 2)
+
     def test_history_and_revocation(self):
         path = f"/home/members/{pilot.PARENT}/summaries"
         old = self.send("old-update", "I went to the park with friends.")

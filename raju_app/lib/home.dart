@@ -51,7 +51,7 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
   }
 
   Future<void> refresh() => run(() async {
-    final profile = await widget.api.call('/me');
+    final profile = await widget.api.call('/me?entry=build_home');
     final data = profile['home'] == null ? <String, dynamic>{} : await widget.api.call('/home');
     if (mounted) setState(() => dashboard = data);
   });
@@ -99,8 +99,8 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
     final apk = await File(source).copy('${cache.path}/Raju.apk');
     await Share.shareXFiles([XFile(apk.path, mimeType: 'application/vnd.android.package-archive')],
       text: parent == null
-        ? 'Meet Raju, an AI companion you can chat with anytime. Install Raju, choose For me, and sign in with your mobile number.'
-        : 'I invited you to Raju, an AI companion you can chat with anytime. Install Raju, choose For me, and sign in with ${parent['phone']}.');
+        ? 'Meet Raju, an AI companion you can chat with anytime. Install Raju and choose Enter into a Home if your family has invited you.'
+        : 'I invited you to our Raju home. Install Raju, tap Enter into a Home, and sign in with ${parent['phone']}.');
   }
 
   Future<void> openCare(Json entry) async {
@@ -199,12 +199,12 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
                 Text('Create your family home', style: theme.textTheme.headlineSmall?.copyWith(
                   color: rajuInk, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                const Text('Invite your parent. I’ll check in and share the updates they choose.'),
+                const Text('Give your home a name, then invite your parents using their mobile numbers.'),
                 const SizedBox(height: 18),
                 FilledButton.icon(
                   onPressed: busy ? null : () => edit('Home'),
                   icon: const Icon(Icons.home_outlined),
-                  label: const Text('Create family Home'),
+                  label: const Text('Create home'),
                 ),
               ]),
             )),
@@ -227,48 +227,56 @@ class _CareHomeState extends State<CareHome> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             if (members.isEmpty) const Padding(
               padding: EdgeInsets.only(bottom: 12),
-              child: Text('Add a parent so I can start checking in.'),
+              child: Text('Add each parent using the mobile number they’ll use to sign in.'),
             ),
             for (final entry in members.cast<Json>())
-              Card(child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  foregroundColor: theme.colorScheme.onPrimaryContainer,
-                  child: const Icon(Icons.person_outline),
+              Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    foregroundColor: theme.colorScheme.onPrimaryContainer,
+                    child: const Icon(Icons.person_outline),
+                  ),
+                  title: Text(entry['name'] as String),
+                  subtitle: Text("${entry['state'] == 'invited' ? 'Invited' : 'Joined'} · ${entry['paused'] == 1 ? 'Paused' : "Lunch at ${entry['lunch']} IST"}"),
+                  onTap: busy ? null : () => openGoals(entry),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: 'Parent options', enabled: !busy,
+                    onSelected: (option) {
+                      switch (option) {
+                        case 'summary':
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => FamilyReportPage(api: widget.api, parent: entry)));
+                        case 'chat':
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => SharedChatPage(api: widget.api, parent: entry)));
+                        case 'goals': openGoals(entry);
+                        case 'care': openCare(entry);
+                        case 'schedule': edit('Schedule', entry);
+                        case 'cancel': cancelInvite(entry);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (entry['state'] == 'active' && entry['share_chat'] == 1)
+                        const PopupMenuItem(value: 'chat', child: Text('Read shared chat')),
+                      if (entry['state'] == 'active')
+                        const PopupMenuItem(value: 'summary', child: Text('Read summary')),
+                      const PopupMenuItem(value: 'goals', child: Text('Care goals')),
+                      const PopupMenuItem(value: 'care', child: Text('Care plan')),
+                      const PopupMenuItem(value: 'schedule', child: Text('Lunch schedule')),
+                      if (entry['state'] == 'invited')
+                        const PopupMenuItem(value: 'cancel', child: Text('Cancel invitation')),
+                    ],
+                  ),
                 ),
-                title: Text(entry['name'] as String),
-                subtitle: Text("${entry['state'] == 'invited' ? 'Invited' : 'Joined'} · ${entry['paused'] == 1 ? 'Paused' : "Lunch at ${entry['lunch']} IST"}"),
-                onTap: busy ? null : () => openGoals(entry),
-                trailing: PopupMenuButton<String>(
-                  tooltip: 'Parent options', enabled: !busy,
-                  onSelected: (option) {
-                    switch (option) {
-                      case 'summary':
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => FamilyReportPage(api: widget.api, parent: entry)));
-                      case 'chat':
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => SharedChatPage(api: widget.api, parent: entry)));
-                      case 'invite': run(() => shareApp(entry));
-                      case 'goals': openGoals(entry);
-                      case 'care': openCare(entry);
-                      case 'schedule': edit('Schedule', entry);
-                      case 'cancel': cancelInvite(entry);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    if (entry['state'] == 'active' && entry['share_chat'] == 1)
-                      const PopupMenuItem(value: 'chat', child: Text('Read shared chat')),
-                    if (entry['state'] == 'active')
-                      const PopupMenuItem(value: 'summary', child: Text('Read summary')),
-                    const PopupMenuItem(value: 'goals', child: Text('Care goals')),
-                    const PopupMenuItem(value: 'care', child: Text('Care plan')),
-                    const PopupMenuItem(value: 'schedule', child: Text('Lunch schedule')),
-                    if (entry['state'] == 'invited')
-                      const PopupMenuItem(value: 'invite', child: Text('Share invitation')),
-                    if (entry['state'] == 'invited')
-                      const PopupMenuItem(value: 'cancel', child: Text('Cancel invitation')),
-                  ],
-                ),
-              )),
+                if (entry['state'] == 'invited')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: OutlinedButton.icon(
+                      onPressed: busy ? null : () => run(() => shareApp(entry)),
+                      icon: const Icon(Icons.share_outlined),
+                      label: const Text('Share invitation'),
+                    ),
+                  ),
+              ])),
             FilledButton.icon(onPressed: busy ? null : () => edit('Parent'), icon: const Icon(Icons.person_add_alt),
               label: const Text('Add parent')),
             const SizedBox(height: 8),
@@ -348,7 +356,8 @@ class _HomeFormState extends State<HomeForm> {
       appBar: AppBar(title: Text(kind == 'Parent' ? 'Add parent' : kind == 'Schedule' ? 'Lunch schedule' : 'Family Home')),
       body: SafeArea(child: Form(key: form, child: ListView(padding: const EdgeInsets.all(20), children: [
         if (kind != 'Schedule')
-          TextFormField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Name'),
+          TextFormField(controller: name, maxLength: 80,
+            decoration: InputDecoration(labelText: kind == 'Home' ? 'Home name' : 'Parent’s name'),
             validator: (value) => value!.trim().isEmpty ? 'Enter a name' : null),
         if (kind == 'Parent') ...[
           TextFormField(controller: phone, keyboardType: TextInputType.phone,
@@ -381,7 +390,8 @@ class _HomeFormState extends State<HomeForm> {
               'relationship': relationship.text.trim(), 'language': language, 'lunch': time},
             _ => {'lunch': time, 'paused': paused},
           });
-        }, child: const Text('Save')),
+        }, child: Text(kind == 'Parent' ? 'Add parent'
+          : kind == 'Home' && widget.data.isEmpty ? 'Create home' : 'Save')),
       ]))),
     );
   }

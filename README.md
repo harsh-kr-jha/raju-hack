@@ -26,8 +26,8 @@ flutter pub get
 flutter run --dart-define=RAJU_DEMO=true
 ```
 
-1. Sign in as **For my parent** with `+15550100101`, create a Home, and invite `+15550100102`. Set lunch to the next minute in India Standard Time and select Hindi or English.
-2. Sign out and sign in as **For me** with `+15550100102`. Accept the invitation and enable reminders and sharing.
+1. Choose **Build Home** and sign in with `+15550100101`, create a Home, and invite `+15550100102`. Set lunch to the next minute in India Standard Time and select Hindi or English.
+2. Sign out and choose **Enter into a Home** and sign in with `+15550100102`. Accept the invitation and enable reminders and sharing.
 3. When the lunch message appears in chat, tap its speaker icon. Type “मैंने दाल चावल खाया” or “I ate dal and rice.” Sign back in as the caretaker to see the shared meal result.
 
 This local flow uses fictional accounts and works without Firebase or a Sarvam key. Android handles read-aloud in offline mode. Use fictional data in both demo modes.

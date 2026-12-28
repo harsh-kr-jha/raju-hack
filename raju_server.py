@@ -613,14 +613,32 @@ def change_language(data: LanguageInput, phone=Depends(identity)):
 
 
 @app.get("/me")
-def me(phone=Depends(identity)):
+def me(entry: Literal["build_home", "enter_home"] | None = None, phone=Depends(identity)):
     with database() as db:
+        if entry == "build_home":
+            owned = db.execute("SELECT * FROM homes WHERE owner=?", (phone,)).fetchone()
+            return {"phone": phone, "entry": entry, "state": "ready" if owned else "create_home",
+                    "home": dict(owned) if owned else None}
+        if entry == "enter_home":
+            invited = parent_membership(db, phone)
+            if not invited:
+                state = "waiting_for_invite"
+            elif invited["state"] != "active" or invited["share_chat"] is None:
+                state = "confirm_membership"
+            else:
+                state = "ready"
+            return {"phone": phone, "entry": entry, "state": state,
+                    "member": dict(invited) if invited else None}
         found_home = db.execute("SELECT * FROM homes WHERE owner=?", (phone,)).fetchone()
-        found_member = db.execute("""
-            SELECT m.*, h.name home_name FROM members m JOIN homes h ON h.owner=m.owner WHERE m.phone=?
-        """, (phone,)).fetchone()
+        found_member = parent_membership(db, phone)
         return {"phone": phone, "home": dict(found_home) if found_home else None,
                 "member": dict(found_member) if found_member else None}
+
+
+def parent_membership(db, phone):
+    return db.execute("""
+        SELECT m.*, h.name home_name FROM members m JOIN homes h ON h.owner=m.owner WHERE m.phone=?
+    """, (phone,)).fetchone()
 
 
 @app.put("/home")

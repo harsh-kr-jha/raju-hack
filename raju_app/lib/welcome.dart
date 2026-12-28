@@ -7,16 +7,18 @@ class WelcomePage extends StatelessWidget {
   const WelcomePage({
     super.key,
     required this.busy,
-    required this.onCaretaker,
-    required this.onReceiver,
+    required this.onBuildHome,
+    required this.onEnterHome,
     this.onRetry,
+    this.onSignOut,
     this.problem,
   });
 
   final bool busy;
-  final VoidCallback onCaretaker;
-  final VoidCallback onReceiver;
+  final VoidCallback onBuildHome;
+  final VoidCallback onEnterHome;
   final VoidCallback? onRetry;
+  final VoidCallback? onSignOut;
   final String? problem;
 
   @override
@@ -49,56 +51,61 @@ class WelcomePage extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: AspectRatio(
-                      aspectRatio: 1.95,
-                      child: Image.asset(
-                        'assets/welcome_family.jpg',
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(0, -.40),
-                        excludeFromSemantics: true,
-                      ),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 4, 0),
+                    decoration: BoxDecoration(
+                      color: rajuLavender,
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Hi, I’m Raju.',
+                                  style: theme.textTheme.headlineMedium?.copyWith(
+                                    color: rajuInk, fontWeight: FontWeight.w800, height: 1.1)),
+                                const SizedBox(height: 8),
+                                Text('Let’s talk in your language.',
+                                  style: theme.textTheme.bodyLarge?.copyWith(color: rajuInk)),
+                                const SizedBox(height: 8),
+                                Text('Thanks to Sarvam AI',
+                                  style: theme.textTheme.bodySmall?.copyWith(color: rajuMuted)),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Expanded(child: Image.asset(rajuMascotAsset,
+                          height: 180, fit: BoxFit.contain,
+                          alignment: Alignment.bottomCenter, excludeFromSemantics: true)),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 22),
-                  Text(
-                    'Hi, I’m Raju.',
-                    style: theme.textTheme.displaySmall?.copyWith(
-                      color: rajuInk,
-                      fontSize: 39,
-                      fontWeight: FontWeight.w800,
-                      height: 1.04,
-                      letterSpacing: -1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 9),
-                  Text('I speak your language.', style: theme.textTheme.titleMedium?.copyWith(
-                    color: const Color(0xff313958), fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text('Thanks to Sarvam AI', style: theme.textTheme.bodySmall?.copyWith(
-                    color: rajuMuted)),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 24),
                   _RoleCard(
-                    icon: Icons.favorite_border_rounded,
+                    icon: Icons.group_add_outlined,
                     tint: rajuLavender,
-                    title: 'For my parent',
-                    subtitle: 'I’ll check in and share the updates they choose.',
-                    onTap: busy ? null : onCaretaker,
+                    title: 'Build Home',
+                    subtitle: 'For family members. Set up a home and invite your parents.',
+                    onTap: busy ? null : onBuildHome,
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   _RoleCard(
-                    icon: Icons.chat_bubble_outline_rounded,
+                    icon: Icons.door_front_door_outlined,
                     tint: rajuMint,
-                    title: 'For me',
-                    subtitle: 'Talk to me anytime about your day.',
-                    onTap: busy ? null : onReceiver,
+                    title: 'Enter into a Home',
+                    subtitle: 'For parents. Use your invited mobile number to talk to Raju.',
+                    onTap: busy ? null : onEnterHome,
                   ),
-                  const SizedBox(height: 4),
-                  Center(child: TextButton(
-                    onPressed: busy ? null : onReceiver,
-                    child: const Text('राजू से बात करें', locale: Locale('hi')),
-                  )),
+                  if (onSignOut != null)
+                    TextButton(
+                      onPressed: busy ? null : onSignOut,
+                      child: const Text('Use a different mobile number'),
+                    ),
                   if (busy) const LinearProgressIndicator(),
                   if (problem != null)
                     Text(problem!, style: TextStyle(color: theme.colorScheme.error)),
