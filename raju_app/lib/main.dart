@@ -94,9 +94,33 @@ class _RajuState extends State<Raju> {
       if (ownsHome == hasFamilyInvite) return;
       selected = ownsHome ? HomeEntry.buildHome : HomeEntry.enterHome;
     }
-    final data = await api.call('/me?entry=${selected.apiValue}');
+    var data = await api.call('/me?entry=${selected.apiValue}');
+    if (data['entry'] == null && data['phone'] is String &&
+        data.containsKey('home') && data.containsKey('member')) {
+      // Older releases return the unfiltered /me response for either choice.
+      final home = data['home'] as Json?;
+      final member = data['member'] as Json?;
+      data = {
+        'phone': data['phone'],
+        'entry': selected.apiValue,
+        ...switch (selected) {
+          HomeEntry.buildHome => {
+            'home': home,
+            'state': home == null ? 'create_home' : 'ready',
+          },
+          HomeEntry.enterHome => {
+            'member': member,
+            'state': switch (member) {
+              null => 'waiting_for_invite',
+              {'state': 'active', 'share_chat': Object()} => 'ready',
+              _ => 'confirm_membership',
+            },
+          },
+        },
+      };
+    }
     if (data['entry'] != selected.apiValue) {
-      throw Exception('Home sign-in is unavailable on this server. Try again later.');
+      throw Exception('Home sign-in received an unexpected response. Try again.');
     }
     if (!mounted || entry != initialEntry) return;
     setState(() {
